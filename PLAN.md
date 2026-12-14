@@ -223,26 +223,32 @@ logs dir ─▶ pending ─▶ map (one JSON partial per input file) ─▶ part
 ### 5.1 Commands
 
 ```bash
+L=/data/logs/arquivo.pt_apache
 P=/data/log-metrics/partials/arquivo.pt_apache
 
-arquivo-log-metrics check   /data/logs/arquivo.pt_apache --year 2026          # missing days; exit 1 if any
-arquivo-log-metrics pending /data/logs/arquivo.pt_apache --partials $P \
+arquivo-log-metrics check   $L --year 2026                         # missing days; exit 1 if any
+arquivo-log-metrics pending $L --partials $P \
   | xargs -r -n 1 arquivo-log-metrics map --config arquivo.pt.toml --partials $P   # all cores; --workers N to limit
-arquivo-log-metrics reduce  $P --by month --from 2026-01 --to 2026-12 > 2026.csv      # long format
+arquivo-log-metrics reduce  $P --from 2026-01 --to 2026-12 > 2026.csv   # a row per day and scope
 arquivo-log-metrics publish --credentials sa.json --spreadsheet <id> < 2026.csv
 
-arquivo-log-metrics run --config arquivo.pt.toml --logs … --partials … --since 2026-12-01
-                                                       # pending + map + reduce + optional publish (for cron/Ansible)
+arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P --since 2026-12-01
+                                                       # check + pending + map + reduce + optional publish (for cron/Ansible)
+arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P --pattern 'logfile.2026-*' --dry-run
+                                                       # what a run over every 2026 file would do
 ```
 
 | Command | Input | Output | Notes |
 |---|---|---|---|
-| `check` | logs dir, year or range | missing days | leap years |
-| `pending` | logs dir, partials dir | input paths, one per line | listed when the partial is missing or the input size/mtime differs; `--outdated` also lists partials written with an older rules version; `--force` lists everything |
-| `map` | one input, or `-` (stdin) with `--source`, `--date` | one partial | written to a temporary file and renamed, so a failure leaves no partial and the next `pending` retries |
-| `reduce` | partials dir, period, `--log`, `--scope` | CSV on stdout | sums; reports coverage (§5.3) |
-| `publish` | CSV on stdin, `--credentials`, `--spreadsheet` | sheet cells | `--dry-run` prints the cell diff |
-| `run` | all of the above | | the single entry point for the scheduled container run |
+| `check` | logs dir, year or range, `--pattern` | missing days | leap years |
+| `pending` | logs dir, partials dir, `--pattern` | input paths, one per line | listed when the partial is missing or the input size/mtime differs; `--outdated` also lists partials written with an older rules version or config; `--force` lists everything |
+| `map` | inputs, or `-` (stdin) with `--source`, `--date` | one partial per input | written to a temporary file and renamed, so a failure leaves no partial and the next `pending` retries; `--dry-run` prints the partials it would write |
+| `reduce` | partials dir, period, `--log`, `--scope`, `--metrics` | CSV on stdout | sums; reports coverage (§5.3); a row per day and scope, `--format long` a row per metric |
+| `publish` | CSV on stdin, `--credentials`, `--spreadsheet` | sheet cells | `--dry-run` prints the changes |
+| `run` | all of the above | | the single entry point for the scheduled container run; `--dry-run` changes nothing |
+
+`--pattern` is a shell-style pattern on file names, matched by the tool, so it works inside a container where
+the host shell can't expand it.
 
 ### 5.2 Partial file (JSON)
 
@@ -461,8 +467,22 @@ arquivo-log-metrics/
 | Large backfills (a year ≈ 1–2 TB compressed) | incremental `pending`; partials are tiny, so a backfill runs once |
 | Caddy logs change the meaning of a field (client IP, bytes, duration) | separate parser mapping onto the same record; comparison repeated during the migration |
 
-## 12. To confirm with the real samples
+## 12. Confirmed on real logs
 
-1. Service paths in §4.2, including the replay and search-UI paths, and the services for `memorial` and `sobre`.
-2. The pywb modifiers and the framed/`mp_` pairing for the `pages` heuristic (§4.1.1).
-3. Whether `%t` is logged in UTC or local time (it only affects tests: the parser uses the offset in each line).
+Checked on single days of `arquivo.pt` (2013, 2016, 2021, 2026), `memorial.arquivo.pt` and `sobre.arquivo.pt`:
+
+1. `%t` is logged in UTC (`+0000`), and files rotate at UTC midnight; a file also holds requests that started on
+   the previous day and ended after midnight.
+2. `arquivo.pt` formats by era: `apache:combined` (no `%D`) in 2013–2016, `apache:reqtime` (`%D`, no block field)
+   in 2021, `apache:combinedreqtime` in 2026. `memorial` logs `apache:vhost`; `sobre` moved from `apache:reqtime`
+   to `apache:vhost`.
+3. The service paths of §4.2 match current traffic. Replay also uses shorter timestamps (`/wayback/2024/<url>`).
+   The older architecture used other paths (`/search.jsp`, `/nutchwax`); per-service history before the current
+   APIs needs dated paths for them.
+4. In 2026, framed replay loads its content with `mp_` (one bare framed request for several `mp_` ones), and
+   `noFrame` replay is most of the traffic. Whether unmodified `noFrame` URLs are page views is part of the
+   comparison with AWStats (phase 4).
+5. `memorial` and `sobre` answer 200 to any path, so their `pages` only count extension-less and HTML paths
+   (`pages.extensions`).
+6. The `pages` heuristic costs about 8 % of the parsing CPU, above the 5 % budget of §4.1.1. It doesn't change
+   the wall time of `map`, which the reader limits, but it is over that budget.
