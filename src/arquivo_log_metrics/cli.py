@@ -10,11 +10,11 @@ from datetime import UTC, date, datetime, timedelta
 from . import __version__
 from .config import ConfigError, load_config
 from .cpu import available_cpus
-from .discover import check, pending
-from .mapper import map_input, output_path_for
+from .discover import check, day_ranges, list_logs, pending
+from .mapper import input_info, map_input, output_path_for
 from .outputs import gsheets
 from .outputs.csv import SHAPES, CsvError, read_rows, write_rows
-from .partial import PartialError, write_partial
+from .partial import PartialError, partial_path, write_partial
 from .reader import DEFAULT_BLOCK_SIZE
 from .reduce import BY, ReduceError, load_partials, parse_bound, reduce_log, warn_incomplete
 
@@ -60,7 +60,7 @@ def cmd_check(args) -> int:
         start, end = args.since, args.until or _yesterday()
     if start is None:
         raise ReduceError("give --year or --since")
-    missing, empty = check(args.logs, start, end)
+    missing, empty = check(args.logs, start, end, args.pattern)
     for d in missing:
         print(f"{d}\tmissing")
     for f in empty:
@@ -81,6 +81,7 @@ def cmd_pending(args) -> int:
         outdated=args.outdated,
         force=args.force,
         config_sha256=sha,
+        pattern=args.pattern,
     ):
         log.info("%s: %s", p.file.path.name, p.reason)
         print(p.file.path)
@@ -114,12 +115,28 @@ def _map_one(path: str, config, workers: int, args) -> bool:
     return True
 
 
+def _planned_partial(path: str, args) -> tuple[str, str]:
+    """Where `map` would write the partial of `path`, and what it would do."""
+    info = input_info(path, getattr(args, "source", None), getattr(args, "date", None))
+    if getattr(args, "stdout", False):
+        return "-", "print"
+    if info.date is None:
+        return "?", "fails: no date in the input name; give --date"
+    out = partial_path(args.partials, info.date, info.name)
+    return str(out), "replace" if out.exists() else "write"
+
+
 def cmd_map(args) -> int:
     if not args.stdout and not args.partials:
         raise ConfigError("give --partials DIR or --stdout")
     if "-" in args.inputs and len(args.inputs) > 1:
         raise ConfigError("'-' (stdin) must be the only input")
     config = load_config(args.config)
+    if args.dry_run:
+        for path in args.inputs:
+            out, action = _planned_partial(path, args)
+            print(f"map\t{path}\t{action}\t{out}")
+        return EXIT_OK
     workers = _workers(args.workers)
     ok = all([_map_one(path, config, workers, args) for path in args.inputs])
     return EXIT_OK if ok else EXIT_PROBLEMS
@@ -181,7 +198,7 @@ def _publish(rows, args) -> int:
         print(f"{tab}: {len(chs)} cells to write, {len(updated)} of them replace a value")
         for ch in updated:
             print(f"  {tab}!{ch.a1}: {ch.old!r} → {ch.new!r}")
-    if args.dry_run:
+    if getattr(args, "dry_run", False) or getattr(args, "publish_dry_run", False):
         log.info("dry run: %d new tabs, %d cells to write", len(new_tabs), len(changes))
         return EXIT_OK
     gsheets.apply(client, new_tabs, changes)
@@ -193,24 +210,55 @@ def cmd_publish(args) -> int:
     return _publish(read_rows(sys.stdin), args)
 
 
+def _run_range(args) -> tuple[date, date]:
+    """``--since``/``--until``; with only ``--pattern``, the dates of the matching files; else the last
+    ``--days`` days up to yesterday."""
+    if args.pattern and not args.since:
+        files = list_logs(args.logs, None, args.until, args.pattern)
+        if not files:
+            raise ConfigError(f"no file in {args.logs} matches {args.pattern!r}")
+        return date.fromisoformat(files[0].date), args.until or date.fromisoformat(files[-1].date)
+    until = args.until or _yesterday()
+    return args.since or until - timedelta(days=args.days - 1), until
+
+
 def cmd_run(args) -> int:
     config = load_config(args.config)
-    until = args.until or _yesterday()
-    since = args.since or until - timedelta(days=args.days - 1)
+    since, until = _run_range(args)
     status = EXIT_OK
 
-    missing, empty = check(args.logs, since, until)
-    for d in missing:
-        log.error("%s: no log file", d)
-    for f in empty:
-        log.error("%s: empty log file", f.path)
+    missing, empty = check(args.logs, since, until, args.pattern)
+    if not args.dry_run:
+        for first, last, n in day_ranges(missing):
+            log.error("%s: no log file", first if n == 1 else f"{first} to {last} ({n} days)")
+        for f in empty:
+            log.error("%s: empty log file", f.path)
     if missing or empty:
         status = EXIT_PROBLEMS
 
     todo = pending(
-        args.logs, args.partials, since, until, outdated=args.outdated, config_sha256=config.sha256
+        args.logs,
+        args.partials,
+        since,
+        until,
+        outdated=args.outdated,
+        config_sha256=config.sha256,
+        pattern=args.pattern,
     )
     log.info("%d inputs to map between %s and %s", len(todo), since, until)
+    if args.dry_run:
+        # Nothing is read or written: what a run would do, one tab-separated line per step.
+        for first, last, n in day_ranges(missing):
+            print(f"missing\t{first}\t{last}\t{n}")
+        for f in empty:
+            print(f"empty\t{f.path}")
+        for p in todo:
+            out = partial_path(args.partials, p.file.date, p.file.path.name)
+            print(f"map\t{p.file.path}\t{p.reason}\t{out}")
+        print(f"reduce\t{since}\t{until}\tby {args.by}")
+        if args.publish:
+            print(f"publish\t{args.spreadsheet}")
+        return status
     workers = _workers(args.workers)
     files = max(1, min(args.parallel_files, len(todo) or 1))
     per_file = max(1, workers // files)
@@ -257,6 +305,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("check", help="list days without a log file; exit 1 if any")
     s.add_argument("logs", help="logs directory")
+    s.add_argument(
+        "--pattern",
+        help="only files whose name matches this shell-style pattern, e.g. 'logfile.2026-*' (quote it)",
+    )
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--year", type=int, help="the whole year (up to yesterday, UTC)")
     g.add_argument("--since", type=_date, metavar="YYYY-MM-DD")
@@ -265,6 +317,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("pending", help="list inputs whose partial is missing or out of date")
     s.add_argument("logs", help="logs directory")
+    s.add_argument(
+        "--pattern",
+        help="only files whose name matches this shell-style pattern, e.g. 'logfile.2026-*' (quote it)",
+    )
     s.add_argument("--partials", required=True, help="partials directory")
     s.add_argument("--since", type=_date, metavar="YYYY-MM-DD")
     s.add_argument("--until", type=_date, metavar="YYYY-MM-DD")
@@ -283,6 +339,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("--config", required=True, help="config file of the log")
     s.add_argument("--partials", help="partials directory")
+    s.add_argument(
+        "--dry-run", action="store_true", help="print each input and the partial it would write, read nothing"
+    )
     s.add_argument("--stdout", action="store_true", help="print the partial instead of writing it")
     s.add_argument("--source", help="with -, the original file: its name, date, size and mtime are recorded")
     s.add_argument("--date", type=lambda v: _date(v).isoformat(), help="input date, when not in its name")
@@ -322,7 +381,14 @@ def build_parser() -> argparse.ArgumentParser:
     def publish_args(sp, required: bool):
         sp.add_argument("--credentials", required=required, help="service-account JSON key file")
         sp.add_argument("--spreadsheet", required=required, help="spreadsheet id")
-        sp.add_argument("--dry-run", action="store_true", help="print the changes without writing them")
+        if required:
+            sp.add_argument("--dry-run", action="store_true", help="print the changes without writing them")
+        else:
+            sp.add_argument(
+                "--publish-dry-run",
+                action="store_true",
+                help="map and reduce, then print the spreadsheet changes without writing them",
+            )
 
     s = sub.add_parser("publish", help="upsert CSV rows from reduce (stdin) into the spreadsheet")
     publish_args(s, True)
@@ -335,6 +401,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config", required=True, help="config file of the log")
     s.add_argument("--logs", required=True, help="logs directory")
     s.add_argument("--partials", required=True, help="partials directory")
+    s.add_argument(
+        "--pattern",
+        help="only files whose name matches this shell-style pattern, e.g. 'logfile.2026-*' (quote it); "
+        "without --since, the run covers the dates of the matching files",
+    )
+    s.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the missing days, the inputs to map and the partials they would write; change nothing",
+    )
     s.add_argument("--since", type=_date, metavar="YYYY-MM-DD", help="default: --days before --until")
     s.add_argument("--until", type=_date, metavar="YYYY-MM-DD", help="default: yesterday (UTC)")
     s.add_argument("--days", type=int, default=7, help="days to cover when --since is not given (default 7)")

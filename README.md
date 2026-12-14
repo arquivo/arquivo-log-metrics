@@ -1,11 +1,12 @@
 # arquivo-log-metrics
 
-Monthly metrics from the Arquivo.pt web server access logs: requests, bytes sent, page views and per-service
-requests, as counters that add up across files, days, servers and months.
+Daily metrics from the Arquivo.pt web server access logs (`arquivo.pt`, `memorial.arquivo.pt`,
+`sobre.arquivo.pt`): requests, bytes sent, page views and per-service requests, as counters that add up across
+files, days, servers and months.
 
-It reads the daily log archives (`logfile.YYYY-MM-DD.tar.gz`), writes one small JSON *partial* per input,
-sums partials per period into CSV and can publish monthly rows to a Google Sheets spreadsheet. Each step is a
-sub-command that works on its own in a Unix pipe.
+It reads the daily log files (`logfile.YYYY-MM-DD.tar.gz`, per-server files, plain or gzipped), writes one small
+JSON *partial* per input, sums partials per day (or hour, month, year) into CSV and can publish the rows to a
+Google Sheets spreadsheet. Each step is a sub-command that works on its own in a Unix pipe.
 
 ```
 logs dir ─▶ pending ─▶ map (one partial per input) ─▶ partials dir ─▶ reduce ─▶ CSV ─▶ publish ─▶ sheet
@@ -14,35 +15,54 @@ logs dir ─▶ pending ─▶ map (one partial per input) ─▶ partials dir �
 ## Usage
 
 ```bash
+L=/data/logs/arquivo.pt_apache
 P=/data/log-metrics/partials/arquivo.pt_apache
 
-arquivo-log-metrics check   /data/logs/arquivo.pt_apache --year 2026          # missing days; exit 1 if any
-arquivo-log-metrics pending /data/logs/arquivo.pt_apache --partials $P \
+arquivo-log-metrics check   $L --year 2026                         # missing days; exit 1 if any
+arquivo-log-metrics pending $L --partials $P \
   | xargs -r -n 1 arquivo-log-metrics map --config arquivo.pt.toml --partials $P
-arquivo-log-metrics reduce  $P --from 2026-01 --to 2026-12 > 2026.csv           # a row per day and scope
+arquivo-log-metrics reduce  $P --from 2026-01 --to 2026-12 > 2026.csv   # a row per day and scope
 arquivo-log-metrics publish --credentials sa.json --spreadsheet <id> --config arquivo.pt.toml < 2026.csv
 
 # All of the above for the scheduled run: check, pending, map, reduce, publish.
-arquivo-log-metrics run --config arquivo.pt.toml --logs /data/logs/arquivo.pt_apache --partials $P \
+arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P \
   --days 7 --publish --credentials sa.json --spreadsheet <id>
+
+# Every file of 2026: the tool matches the pattern itself (quote it), so it also works inside a container.
+arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P --pattern 'logfile.2026-*'
+
+# What a run would do, without reading or writing anything.
+arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P --pattern 'logfile.2026-*' --dry-run
 ```
 
 | Command | Does | Notes |
 |---|---|---|
-| `check` | lists days without a log file, and empty files | exit 1 if any |
-| `pending` | lists inputs whose partial is missing, unreadable, or for a different size/mtime of the input | `--outdated` also lists partials from older rules, formats or `--config`; `--force` lists everything |
-| `map` | counts one or more inputs into partials | `-` reads stdin (with `--source` for the original file); `--stdout` prints the partial |
+| `check` | lists days without a log file, and empty files | `--pattern`; exit 1 if any |
+| `pending` | lists inputs whose partial is missing, unreadable, or for a different size/mtime of the input | `--pattern`; `--outdated` also lists partials from older rules, formats or `--config`; `--force` lists everything |
+| `map` | counts one or more inputs into partials | `-` reads stdin (with `--source` for the original file); `--stdout` prints the partial; `--dry-run` prints each input and the partial it would write |
 | `reduce` | sums partials per `day` (default), `hour`, `month` or `year` into CSV | `--format wide` (default) or `long`; `--log`, `--scope`, `--metrics` filter; `--allow-incomplete` |
 | `publish` | upserts CSV rows from stdin (either shape) into the spreadsheet | `--dry-run` prints the changes |
-| `run` | `check` + `pending` + `map` + `reduce` (+ `publish`) for `--since`..`--until` (default: the last `--days 7` days up to yesterday) | exit 1 if a day is missing or an input fails, after doing the rest |
+| `run` | `check` + `pending` + `map` + `reduce` (+ `publish`) | see below |
+
+`run` covers `--since`..`--until`. Without them, it covers the dates of the files matching `--pattern`, or else
+the last `--days` days (7) up to yesterday. `--dry-run` prints what it would do and changes nothing; with
+`--publish`, `--publish-dry-run` maps and reduces but only prints the spreadsheet changes. It exits 1 if a day
+is missing or an input fails, after doing the rest.
+
+`--pattern` is a shell-style pattern on file names (`*`, `?`, `[0-9]`), not a regular expression:
+`'logfile.2026-*'` selects every file of 2026, `'logfile.2026-0[1-6]-*'` the first half of it. Quote it so the
+shell doesn't expand it. The date of each file comes from the first `YYYY-MM-DD` in its name, so files named
+`memorial_logfile.…`, `sobre_logfile.…` or `logfile.….<server>` work as they are.
 
 `-v` logs progress to stderr. Exit codes: 0 success, 1 problems found (missing days, failed inputs), 2 usage or
 configuration error.
 
 ### Inputs
 
-A tar archive with one merged member or one member per server, gzip, plain text or stdin. The format is
-recognised by the content, not the file name, and decompression streams: nothing is written to disk.
+A tar archive with one merged member or one member per server, a per-server file, gzip, plain text or stdin.
+The format is recognised by the content, not the file name, and decompression streams: nothing is written to
+disk. Several files with the same date (one per server) are all counted; a day is only as complete as the
+servers whose files are there.
 
 Log formats, set per log in the config file (`format`), or detected per tar member with `auto`:
 
@@ -53,6 +73,10 @@ Log formats, set per log in the config file (`format`), or detected per tar memb
 | `apache:reqtime` | `combined` + `%D` |
 | `apache:combined` | `%h %l %u %t "%r" %>s %b "%{Referer}i" "%{User-Agent}i"` |
 | `caddy:json` | Caddy v2 `http.log.access`, `format json` |
+
+Each tar member gets its own format, so a day can mix formats. Older years of `arquivo.pt` use
+`apache:combined` (no duration) and `apache:reqtime`; `sobre.arquivo.pt` moved from `apache:reqtime` to
+`apache:vhost`.
 
 Lines that don't parse are counted by reason in the partial's `quality` block. A request whose request line
 is `-` or malformed (e.g. a 408 on an idle connection) is still a request: it is counted, with no method and
@@ -94,7 +118,9 @@ Per local hour: `requests`, `bytes_sent`, `status_5xx` and `duration_ge_10s` (`r
 clocks go back, the repeated hour holds both.
 
 **Pages** are GET requests with status 2xx or 304, from filtered traffic, whose path is not a static asset
-(`pages.static_extensions`) nor an excluded prefix. For replay, the pywb modifier after the timestamp
+(`pages.static_extensions`) nor an excluded prefix. When `pages.extensions` is set, only those extensions
+count (`""` is none): `memorial` and `sobre` answer 200 to any path, so without it scanners probing `/.env`
+or `/wp-login.php` would count as page views. For replay, the pywb modifier after the timestamp
 decides: only the modifiers in `page_modifiers` count. The framed URL `/wayback/<ts>/<url>` loads its content
 from `/wayback/<ts>mp_/<url>`, and navigation inside the frame only loads `mp_` URLs, so counting `mp_` counts
 each view once.
@@ -111,8 +137,8 @@ local day can span two files: in summer (UTC+1) the first local hour of day *D* 
 is written when it ends, so a file can also hold a few lines from the day before.
 
 A local day is **complete** when every UTC file overlapping it, plus the next one, has a partial. In winter
-day *D* needs files *D* and *D+1*; in summer *D-1*, *D* and *D+1*. `reduce` reports for each value how many
-days of its period were complete (`days_measured`, `days_in_period`).
+day *D* needs files *D* and *D+1*; in summer *D-1*, *D* and *D+1*. `reduce` reports how many days of each
+period were complete (`days_complete` and `days_in_period`; `days_measured` per metric in the long shape).
 
 ## Output
 
@@ -121,11 +147,11 @@ days of its period were complete (`days_measured`, `days_in_period`).
 ```
 # --format wide (default): a column per metric
 log,period,scope,days_complete,days_in_period,requests,requests_filtered,bytes_sent,…
-arquivo.pt,2026-12-01,site,1,1,73590232,72095114,1507437186968,…
+arquivo.pt,2026-12-01,site,1,1,70000000,69000000,1500000000000,…
 
 # --format long: a row per metric
 log,period,scope,metric,value,days_measured,days_in_period
-arquivo.pt,2026-12-01,site,requests,73590232,1,1
+arquivo.pt,2026-12-01,site,requests,70000000,1,1
 ```
 
 Every metric is written by default; `--metrics requests,requests_filtered,bytes_sent,pages` keeps only those
@@ -182,18 +208,42 @@ every partial.
 
 ## Docker
 
+Mapping only needs to read the logs and write the partials. Mount the logs read-only and the partials folder
+as the only writable path; the rest of the container can be read-only, without network or capabilities:
+
 ```bash
-docker run --rm --cpus 12 --user "$(id -u wayback):$(id -g wayback)" \
+docker run --rm \
+  --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+  --user "$(id -u wayback):$(id -g wayback)" --cpus 12 \
   -v /data/logs/arquivo.pt_apache:/logs:ro \
   -v /data/log-metrics/arquivo.pt_apache:/partials \
-  -v /etc/arquivo-log-metrics/service-account.json:/secrets/service-account.json:ro \
   docker.io/arquivo/arquivo-log-metrics:1 \
   run --config /etc/arquivo-log-metrics/arquivo.pt.toml --logs /logs --partials /partials \
-      --publish --credentials /secrets/service-account.json --spreadsheet <id>
+      --pattern 'logfile.2026-*' > 2026.csv
 ```
 
-The image only reads mounted directories; only `publish` uses the network (the Google Sheets API). Steps can
-be piped across containers: `docker run -i … reduce … | docker run -i … publish …`.
+- `/logs` is read-only; the tool never writes next to the logs.
+- `/partials` gets one JSON file per input (`/partials/<YYYY>/<input name>.json`) and nothing else. The CSV
+  goes to stdout (or `--output /partials/…`).
+- The user needs read access to the logs and write access to the partials folder.
+- `--cpus` (or `--cpuset-cpus`) sets how many CPUs `map` uses.
+- The configs are in the image (`/etc/arquivo-log-metrics/`); mount a file over one to change it.
+- Add `--dry-run` to see the files the run would map and the partials it would write.
+
+Publishing is the only step that needs the network (the Google Sheets API) and the service-account key, so it
+can run on its own, from the partials, mounted read-only too:
+
+```bash
+docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+  -v /data/log-metrics/arquivo.pt_apache:/partials:ro \
+  docker.io/arquivo/arquivo-log-metrics:1 \
+  reduce /partials --from 2026-01 \
+  | docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+      -v /etc/arquivo-log-metrics/service-account.json:/secrets/service-account.json:ro \
+      docker.io/arquivo/arquivo-log-metrics:1 \
+      publish --credentials /secrets/service-account.json --spreadsheet <id> \
+        --config /etc/arquivo-log-metrics/arquivo.pt.toml
+```
 
 ## Development
 
@@ -204,9 +254,10 @@ python -m venv .venv
 .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
 ```
 
-Tests use synthetic lines only ([`tests/synth.py`](tests/synth.py)): documentation address ranges and
-example hosts. Real log lines never go into the repository. `tests/fixtures/partials/` keeps a partial of every
-released `format_version`; they must still reduce.
+Tests use synthetic lines only ([`tests/synth.py`](tests/synth.py)): documentation address ranges
+(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), private ranges and example hosts. A
+test fails if any other address appears in the tests, so real log lines can't slip in.
+`tests/fixtures/partials/` keeps a partial of every released `format_version`; they must still reduce.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/); releases, the changelog and the
 Docker image (`docker.io/arquivo/arquivo-log-metrics`) are made by semantic-release from `main`.

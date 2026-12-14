@@ -5,8 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
-
 import synth
 from arquivo_log_metrics import cli
 from arquivo_log_metrics.outputs import gsheets
@@ -17,18 +15,6 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 def run(*argv):
     return cli.main([str(a) for a in argv])
-
-
-@pytest.fixture
-def logs(tmp_path):
-    d = tmp_path / "logs"
-    d.mkdir()
-    for i, day in enumerate(("2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02")):
-        synth.write_tar_gz(
-            d / f"logfile.{day}.tar.gz",
-            {f"logfile.{day}": synth.day_lines("apache:combinedreqtime", day, 200, seed=i)},
-        )
-    return d
 
 
 def csv_rows(text):

@@ -33,6 +33,9 @@ patterns = []   # extra regular expressions
 # Best-effort page views: GET, status 2xx/304, filtered requests only.
 [pages]
 enabled = true
+# Only these extensions ("" is none) are pages. The site answers 200 to any path, so scanners probing
+# /.env, /wp-login.php or /x.aspx would otherwise count as page views.
+extensions = ["", "html", "htm"]
 static_extensions = [
   "css", "js", "gif", "jpg", "jpeg", "png", "bmp", "ico", "svg", "webp", "woff", "woff2", "eot", "rss", "xml",
   "swf", "map",

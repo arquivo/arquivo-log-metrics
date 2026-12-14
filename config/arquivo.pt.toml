@@ -38,6 +38,8 @@ static_extensions = [
   "css", "js", "gif", "jpg", "jpeg", "png", "bmp", "ico", "svg", "webp", "woff", "woff2", "eot", "rss", "xml",
   "swf", "map",
 ]
+# Optional allowlist: only paths with these extensions ("" is none) are pages.
+# extensions = ["", "html", "htm"]
 # APIs and endpoints called by pages, not pages themselves.
 exclude_prefixes = [
   "/textsearch", "/imagesearch", "/wayback/cdx", "/wayback/timemap", "/save/now/record",

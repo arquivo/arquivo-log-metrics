@@ -59,6 +59,8 @@ class Config:
     robot_patterns: list[str]
     pages: bool
     static_extensions: frozenset[bytes]
+    page_extensions: frozenset[bytes] | None
+    """When set, only paths with one of these extensions (``b""``: none) are pages."""
     page_exclude_prefixes: tuple[bytes, ...]
     replay: tuple[ReplayRule, ...]
     services: tuple[Service, ...]
@@ -216,6 +218,11 @@ def parse_config(text: str, source: str = "<config>") -> Config:
         pages=bool(pages.get("enabled", False)),
         static_extensions=frozenset(
             e.lower().lstrip(".").encode() for e in _list(pages, "static_extensions", f"{source} [pages]")
+        ),
+        page_extensions=(
+            frozenset(e.lower().lstrip(".").encode() for e in _list(pages, "extensions", f"{source} [pages]"))
+            if "extensions" in pages
+            else None
         ),
         page_exclude_prefixes=tuple(
             _prefix(p, f"{source} [pages]") for p in _list(pages, "exclude_prefixes", f"{source} [pages]")

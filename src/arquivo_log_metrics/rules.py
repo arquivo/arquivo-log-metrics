@@ -110,6 +110,7 @@ class Classifier:
         ]
         self._pages = config.pages
         self._static = config.static_extensions
+        self._page_ext = config.page_extensions
         self._page_exclude = tuple((p, p + b"/") for p in config.page_exclude_prefixes)
         self._replay = config.replay
 
@@ -148,10 +149,12 @@ class Classifier:
         return flags
 
     def is_page(self, path: bytes) -> bool:
-        """Best-effort page view: not a static asset, not excluded, and for replay a page modifier."""
+        """Best-effort page view: not a static asset, an allowed extension if the config lists them, not
+        excluded, and for replay a page modifier."""
         last = path[path.rfind(b"/") + 1 :]
         dot = last.rfind(b".")
-        if dot >= 0 and last[dot + 1 :].lower() in self._static:
+        ext = last[dot + 1 :].lower() if dot >= 0 else b""
+        if ext in self._static or (self._page_ext is not None and ext not in self._page_ext):
             return False
         for prefix, prefix_slash in self._page_exclude:
             if path == prefix or path.startswith(prefix_slash):

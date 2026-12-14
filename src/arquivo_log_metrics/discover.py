@@ -1,5 +1,6 @@
 """Log files in a logs directory: their dates, missing days, and which ones need mapping."""
 
+import fnmatch
 import logging
 import re
 from collections.abc import Iterator
@@ -38,10 +39,13 @@ class LogFile:
     mtime: str
 
 
-def list_logs(logs_dir: str | Path, since: date | None = None, until: date | None = None) -> list[LogFile]:
+def list_logs(
+    logs_dir: str | Path, since: date | None = None, until: date | None = None, pattern: str | None = None
+) -> list[LogFile]:
     """Dated files in `logs_dir` (not recursive), by date then name.
 
-    Hidden and temporary files are skipped.
+    `pattern` is a shell-style pattern on the file name (``logfile.2026-*``). Hidden and temporary files are
+    skipped.
     """
     root = Path(logs_dir)
     if not root.is_dir():
@@ -49,6 +53,8 @@ def list_logs(logs_dir: str | Path, since: date | None = None, until: date | Non
     out = []
     for path in root.iterdir():
         if path.name.startswith(".") or path.name.endswith(IGNORED_SUFFIXES):
+            continue
+        if pattern and not fnmatch.fnmatchcase(path.name, pattern):
             continue
         d = file_date(path.name)
         if d is None or (since and d < since.isoformat()) or (until and d > until.isoformat()):
@@ -69,9 +75,11 @@ def days(start: date, end: date) -> Iterator[date]:
         d += timedelta(days=1)
 
 
-def check(logs_dir: str | Path, start: date, end: date) -> tuple[list[str], list[LogFile]]:
+def check(
+    logs_dir: str | Path, start: date, end: date, pattern: str | None = None
+) -> tuple[list[str], list[LogFile]]:
     """Days between `start` and `end` (inclusive) without a file, and empty files."""
-    files = list_logs(logs_dir, start, end)
+    files = list_logs(logs_dir, start, end, pattern)
     present: dict[str, list[str]] = {}
     for f in files:
         present.setdefault(f.date, []).append(f.path.name)
@@ -80,6 +88,17 @@ def check(logs_dir: str | Path, start: date, end: date) -> tuple[list[str], list
             log.warning("%s: several files, all are mapped and counted: %s", d, ", ".join(names))
     missing = [d.isoformat() for d in days(start, end) if d.isoformat() not in present]
     return missing, [f for f in files if f.size == 0]
+
+
+def day_ranges(dates: list[str]) -> list[tuple[str, str, int]]:
+    """Consecutive ``YYYY-MM-DD`` dates as ``(first, last, count)``."""
+    out: list[tuple[str, str, int]] = []
+    for d in sorted(dates):
+        if out and date.fromisoformat(d) - date.fromisoformat(out[-1][1]) == timedelta(days=1):
+            out[-1] = (out[-1][0], d, out[-1][2] + 1)
+        else:
+            out.append((d, d, 1))
+    return out
 
 
 @dataclass(frozen=True)
@@ -97,13 +116,14 @@ def pending(
     outdated: bool = False,
     force: bool = False,
     config_sha256: str | None = None,
+    pattern: str | None = None,
 ) -> list[Pending]:
     """Inputs whose partial is missing, unreadable or for a different version of the input.
 
     With `outdated`, also inputs whose partial predates the current rules, format or config (`config_sha256`).
     """
     out = []
-    for f in list_logs(logs_dir, since, until):
+    for f in list_logs(logs_dir, since, until, pattern):
         if force:
             out.append(Pending(f, "forced"))
             continue
