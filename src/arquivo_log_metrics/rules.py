@@ -5,8 +5,8 @@ flags, duration range — and adds 1 request, its bytes and its duration to that
 per day), so `expand` turns them into the per-metric counters once, at the end of an input.
 """
 
-import ipaddress
 import re
+import socket
 from collections import defaultdict
 
 from .config import SITE, Config
@@ -99,6 +99,15 @@ class Classifier:
                     )
                 )
         self._services = dict(self._services)
+        # Networks as integers: (is IPv4, network address, mask). Much faster than `ipaddress` membership,
+        # which matters because a day has millions of distinct client addresses.
+        self._networks = [
+            (bit, [(n.version == 4, int(n.network_address), int(n.netmask)) for n in networks])
+            for bit, networks in (
+                (INTERNAL, config.internal_networks),
+                (MONITORING, config.monitoring_networks),
+            )
+        ]
         self._pages = config.pages
         self._static = config.static_extensions
         self._page_exclude = tuple((p, p + b"/") for p in config.page_exclude_prefixes)
@@ -108,18 +117,25 @@ class Classifier:
 
     def ip_flags(self, ip: bytes) -> int:
         try:
-            addr = ipaddress.ip_address(ip.decode("ascii"))
-        except (UnicodeDecodeError, ValueError):
+            text = ip.decode("ascii")
+        except UnicodeDecodeError:
             return 0
-        flags = 0
-        if addr.version == 6:
-            flags |= IPV6
-            if addr.ipv4_mapped is not None:
-                addr = addr.ipv4_mapped
-        if any(addr in n for n in self.config.internal_networks):
-            flags |= INTERNAL
-        if any(addr in n for n in self.config.monitoring_networks):
-            flags |= MONITORING
+        try:
+            n, v4 = int.from_bytes(socket.inet_pton(socket.AF_INET, text)), True
+            flags = 0
+        except (OSError, ValueError):  # ValueError: a NUL byte, seen in a corrupt line
+            try:
+                n, v4 = int.from_bytes(socket.inet_pton(socket.AF_INET6, text)), False
+            except (OSError, ValueError):
+                return 0
+            flags = IPV6
+            if n >> 32 == 0xFFFF:  # IPv4-mapped (::ffff:a.b.c.d) is matched as IPv4
+                n, v4 = n & 0xFFFFFFFF, True
+        for bit, networks in self._networks:
+            for net_v4, net, mask in networks:
+                if net_v4 is v4 and n & mask == net:
+                    flags |= bit
+                    break
         return flags
 
     def ua_flags(self, ua: bytes) -> int:

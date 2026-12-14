@@ -243,3 +243,29 @@ def test_several_inputs_for_a_date_are_reported(caplog):
         partial("2026-12-01", {}) | {"input": {"name": "x.bak", "date": "2026-12-01"}},
     )
     assert "several inputs for 2026-12-01" in caplog.text
+
+
+def test_allow_incomplete_gives_what_was_measured_even_without_a_complete_day():
+    only = partial("2026-12-01", {"2026-12-01": day(7)}, measured=["requests"])
+    (r,) = rows_by(reduce_log(lp(only), "day", allow_incomplete=True), metric="requests")
+    assert (r.value, r.days_measured) == (7, 0)  # 2026-12-02 is missing, so the day is not complete
+    (r,) = rows_by(reduce_log(lp(only), "day"), metric="requests")
+    assert r.value is None
+    # A metric no input measured stays empty, even when incomplete periods are allowed.
+    other = partial("2026-12-02", {}, measured=["requests", "pages"])
+    (r,) = rows_by(
+        reduce_log(lp(only, other), "day", date(2026, 12, 1), date(2026, 12, 1), allow_incomplete=True),
+        metric="pages",
+    )
+    assert r.value is None  # only the next day's input, with the day's late lines, measured pages
+
+
+def test_without_bounds_only_periods_with_data_get_a_row():
+    ps = [partial("2026-01-10", {"2026-01-10": day(1)}), partial("2026-12-02", {"2026-12-02": day(2)})]
+    rows = rows_by(reduce_log(lp(*ps), "day", allow_incomplete=True), metric="requests")
+    assert [r.period for r in rows] == ["2026-01-10", "2026-12-02"]
+    rows = rows_by(reduce_log(lp(*ps), "month", allow_incomplete=True), metric="requests")
+    assert [(r.period, r.days_in_period) for r in rows] == [("2026-01", 31), ("2026-12", 31)]
+    # With bounds, every period is there, so gaps show.
+    rows = rows_by(reduce_log(lp(*ps), "month", date(2026, 1, 1), date(2026, 12, 31)), metric="requests")
+    assert len(rows) == 12

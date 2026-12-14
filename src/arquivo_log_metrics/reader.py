@@ -5,7 +5,6 @@ thread so decompression overlaps the rest of the work, and with the standard lib
 """
 
 import gzip
-import io
 import logging
 import sys
 import tarfile
@@ -31,8 +30,11 @@ def decompressor() -> str:
     return "isal" if igzip is not None else "zlib"
 
 
-class _Prefixed(io.RawIOBase):
-    """Bytes already read from a stream, followed by the rest of the stream."""
+class _Prefixed:
+    """Bytes already read from a stream, followed by the rest of the stream.
+
+    Once the prefix is consumed, reads go straight to the stream: no extra buffer or copy.
+    """
 
     def __init__(self, prefix: bytes, stream: BinaryIO):
         self._prefix = prefix
@@ -41,15 +43,23 @@ class _Prefixed(io.RawIOBase):
     def readable(self) -> bool:
         return True
 
-    def readinto(self, b) -> int:
-        if self._prefix:
-            n = min(len(b), len(self._prefix))
-            b[:n] = self._prefix[:n]
-            self._prefix = self._prefix[n:]
-            return n
-        data = self._stream.read(len(b))
+    def readinto(self, b) -> int:  # used by the gzip readers
+        data = self.read(len(b))
         b[: len(data)] = data
         return len(data)
+
+    def read(self, n: int | None = -1) -> bytes:
+        if not self._prefix:
+            return self._stream.read(n)
+        prefix = self._prefix
+        if n is None or n < 0:
+            self._prefix = b""
+            return prefix + self._stream.read()
+        if n <= len(prefix):
+            self._prefix = prefix[n:]
+            return prefix[:n]
+        self._prefix = b""
+        return prefix + self._stream.read(n - len(prefix))
 
 
 def peek(stream: BinaryIO, n: int = HEADER_SIZE) -> tuple[bytes, BinaryIO]:
@@ -64,7 +74,7 @@ def peek(stream: BinaryIO, n: int = HEADER_SIZE) -> tuple[bytes, BinaryIO]:
         parts.append(data)
         size += len(data)
     header = b"".join(parts)
-    return header, io.BufferedReader(_Prefixed(header, stream), buffer_size=1024 * 1024)
+    return header, _Prefixed(header, stream)
 
 
 def _gunzip(stream: BinaryIO, threaded: bool) -> BinaryIO:
@@ -102,26 +112,116 @@ def open_members(path: str, name: str | None = None) -> Iterator[Iterator[tuple[
             yield iter([(name, stream)])
             return
 
-        tar = stack.enter_context(tarfile.open(fileobj=stream, mode="r|"))
-
         def members() -> Iterator[tuple[str, BinaryIO]]:
-            for member in tar:
-                if not member.isfile():
-                    continue
-                f = tar.extractfile(member)
-                if f is None:
-                    continue
-                h, s = peek(f)
+            for member_name, member in iter_tar(stream):
+                h, s = peek(member)
                 if h.startswith(GZIP_MAGIC):
                     s = _gunzip(s, threaded=False)
-                yield member.name, s
-            # In stream mode an invalid header reads as the end of the archive. Only zero padding may
-            # follow it; reading to the end also has gzip check its CRC and length.
+                yield member_name, s
+
+        yield members()
+
+
+def _read_exact(stream: BinaryIO, n: int) -> bytes:
+    parts, size = [], 0
+    while size < n:
+        data = stream.read(min(n - size, 1 << 20))
+        if not data:
+            break
+        parts.append(data)
+        size += len(data)
+    return b"".join(parts)
+
+
+def _skip(stream: BinaryIO, n: int) -> None:
+    while n > 0:
+        data = stream.read(min(n, 1 << 20))
+        if not data:
+            raise tarfile.ReadError("unexpected end of the tar archive: the input is truncated")
+        n -= len(data)
+
+
+def _pax_records(data: bytes) -> dict[str, str]:
+    """``key=value`` records of a pax extended header: ``"<length> <key>=<value>\\n"``."""
+    out, pos = {}, 0
+    while pos < len(data):
+        sp = data.find(b" ", pos)
+        if sp < 0:
+            break
+        length = int(data[pos:sp])
+        key, _, value = data[sp + 1 : pos + length - 1].partition(b"=")
+        out[key.decode("utf-8", "surrogateescape")] = value.decode("utf-8", "surrogateescape")
+        pos += length
+    return out
+
+
+class _Member:
+    """The data of one tar member, read straight from the archive stream."""
+
+    def __init__(self, stream: BinaryIO, size: int):
+        self._stream = stream
+        self.remaining = size
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, n: int | None = -1) -> bytes:
+        if self.remaining <= 0:
+            return b""
+        if n is None or n < 0 or n > self.remaining:
+            n = self.remaining
+        data = self._stream.read(n)
+        if not data:
+            raise tarfile.ReadError("unexpected end of the tar archive: the input is truncated")
+        self.remaining -= len(data)
+        return data
+
+
+def iter_tar(stream: BinaryIO) -> Iterator[tuple[str, BinaryIO]]:
+    """Regular-file members of a tar stream (ustar, GNU or pax), as ``(name, stream)``.
+
+    Python's `tarfile` copies the data several times in stream mode; this reads member data straight from
+    `stream`. Headers are still parsed and checksummed by `tarfile.TarInfo`. Each member stream must be read
+    before asking for the next member; what is left of it is skipped.
+    """
+    long_name: str | None = None
+    pax: dict[str, str] = {}
+    while True:
+        header = _read_exact(stream, tarfile.BLOCKSIZE)
+        if not header:
+            return  # no end-of-archive marker, but nothing missing either
+        if len(header) < tarfile.BLOCKSIZE:
+            raise tarfile.ReadError("unexpected end of the tar archive: the input is truncated")
+        if not header.strip(b"\0"):
+            # End of archive. Only zero padding may follow; reading to the end also has gzip check its CRC.
             while chunk := stream.read(1 << 20):
                 if chunk.strip(b"\0"):
                     raise tarfile.ReadError("data after the end of the tar archive: the input is corrupt")
-
-        yield members()
+            return
+        try:
+            info = tarfile.TarInfo.frombuf(header, "utf-8", "surrogateescape")
+        except tarfile.HeaderError as e:
+            raise tarfile.ReadError(f"invalid tar header ({e}): the input is corrupt") from None
+        size = info.size
+        if info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.GNUTYPE_LONGNAME):
+            data = _read_exact(stream, size)
+            _skip(stream, -size % tarfile.BLOCKSIZE)
+            if info.type == tarfile.GNUTYPE_LONGNAME:
+                long_name = data.rstrip(b"\0").decode("utf-8", "surrogateescape")
+            elif info.type == tarfile.XHDTYPE:
+                pax = _pax_records(data)
+            continue
+        name = pax.get("path") or long_name or info.name
+        if "size" in pax:
+            size = int(pax["size"])
+        long_name, pax = None, {}
+        if info.type in tarfile.REGULAR_TYPES:
+            member = _Member(stream, size)
+            yield name, member
+            _skip(stream, member.remaining)
+        else:
+            _skip(stream, size)
+        _skip(stream, -size % tarfile.BLOCKSIZE)
 
 
 def iter_blocks(

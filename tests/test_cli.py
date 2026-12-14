@@ -63,20 +63,45 @@ def test_pending_map_reduce(logs, tmp_path, config_path, capsys):
             "2026-12-02",
             "--scope",
             "site",
-            "--metric",
-            "requests",
+            "--metrics",
+            "requests,bytes_sent",
         )
         == 0
     )
-    rows = csv_rows(capsys.readouterr().out)
-    assert [(r["period"], r["days_measured"]) for r in rows] == [
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "log,period,scope,days_complete,days_in_period,requests,bytes_sent"
+    rows = csv_rows(out)
+    assert [(r["period"], r["days_complete"]) for r in rows] == [
         ("2026-11-29", "1"),
         ("2026-11-30", "1"),
         ("2026-12-01", "1"),
         ("2026-12-02", "0"),
     ]
-    assert rows[-1]["value"] == ""
-    assert all(int(r["value"]) > 190 for r in rows[:3])
+    assert rows[-1]["requests"] == ""
+    assert all(int(r["requests"]) > 190 for r in rows[:3])
+
+    # The long shape: a row per metric.
+    assert (
+        run(
+            "reduce",
+            partials,
+            "--from",
+            "2026-11-29",
+            "--to",
+            "2026-11-29",
+            "--scope",
+            "site",
+            "--metrics",
+            "requests",
+            "--metrics",
+            "pages",
+            "--format",
+            "long",
+        )
+        == 0
+    )
+    rows = csv_rows(capsys.readouterr().out)
+    assert [(r["metric"], r["days_measured"]) for r in rows] == [("requests", "1"), ("pages", "1")]
 
 
 def test_map_stdin_with_source(logs, tmp_path, config_path, monkeypatch, capsys):
@@ -125,10 +150,12 @@ def test_run(logs, tmp_path, config_path, caplog):
     ]
     assert run(*args) == 0
     rows = csv_rows(out.read_text())
-    nov = [r for r in rows if r["period"] == "2026-11" and r["scope"] == "site" and r["metric"] == "requests"]
-    assert nov[0]["days_measured"] == "2" and nov[0]["value"] == ""  # only the last two days of November
-    assert {r["period"] for r in rows} == {"2026-11", "2026-12"}
+    site = {r["period"]: r for r in rows if r["scope"] == "site"}
+    assert sorted(site) == ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]
+    assert site["2026-11-29"]["days_complete"] == "1" and int(site["2026-11-29"]["requests"]) > 190
+    assert site["2026-12-02"]["requests"] == ""  # needs the 2026-12-03 input
     assert {r["scope"] for r in rows} >= {"site", "cdx", "textsearch", "replay"}
+    assert "duration_ge_60s" in rows[0]  # every metric by default
 
     # A missing day makes the run fail, after doing the rest.
     (logs / "logfile.2026-11-30.tar.gz").unlink()
@@ -139,10 +166,7 @@ def test_run(logs, tmp_path, config_path, caplog):
 def test_publish_dry_run(monkeypatch, tmp_path, config_path, capsys):
     sheet = FakeSheet()
     monkeypatch.setattr(gsheets, "GspreadClient", lambda credentials, spreadsheet: sheet)
-    data = (
-        "log,period,scope,metric,value,days_measured,days_in_period\n"
-        "arquivo.pt,2026-11,cdx,requests,7,30,30\n"
-    )
+    data = "log,period,scope,days_complete,days_in_period,requests\narquivo.pt,2026-11-30,cdx,1,1,7\n"
     monkeypatch.setattr(sys, "stdin", io.StringIO(data))
     assert (
         run(
@@ -151,18 +175,23 @@ def test_publish_dry_run(monkeypatch, tmp_path, config_path, capsys):
         == 0
     )
     out = capsys.readouterr().out
-    assert "+ tab CDX Server API" in out and "CDX Server API!C2: '' → 7" in out
+    assert (
+        "+ tab CDX Server API" in out and "CDX Server API: 5 cells to write, 0 of them replace a value" in out
+    )
     assert sheet.data == {}
     monkeypatch.setattr(sys, "stdin", io.StringIO(data))
     assert run("publish", "--credentials", "sa.json", "--spreadsheet", "id") == 0
-    assert sheet.data["cdx"][1] == [2026, 11, 7]
+    assert sheet.data["cdx"] == [["Date", "Requests", "Coverage"], ["2026-11-30", 7]]
+    monkeypatch.setattr(sys, "stdin", io.StringIO(data.replace(",7", ",8")))
+    assert run("publish", "--credentials", "sa.json", "--spreadsheet", "id", "--dry-run") == 0
+    assert "cdx!B2: 7 → 8" in capsys.readouterr().out
 
 
 def test_partials_of_every_released_format_still_reduce(capsys):
     for d in sorted((FIXTURES / "partials").iterdir()):
         assert run("reduce", d, "--by", "day", "--allow-incomplete") == 0
         rows = csv_rows(capsys.readouterr().out)
-        assert any(r["metric"] == "requests" and r["value"] for r in rows), d.name
+        assert any(r["requests"] for r in rows), d.name
 
 
 def test_usage_errors(capsys):

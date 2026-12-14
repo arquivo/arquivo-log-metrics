@@ -1,13 +1,15 @@
-"""`publish`: upsert monthly rows into a Google Sheets spreadsheet.
+"""`publish`: upsert rows into a Google Sheets spreadsheet.
 
 The spreadsheet is created and shared with the service account by the team; the tool only adds missing tabs,
 header columns and rows. Layout:
 
 - one tab per log for its site-wide numbers, one tab per service;
-- one row per month, keyed by ``Year`` and ``Month``; one column per metric, then ``Coverage``.
+- one row per period (usually a day), keyed by its first column (``Date``, ``Month``, ``Year`` or ``Hour``,
+  written as text, e.g. ``2026-12-01``); one column per metric, then ``Coverage``.
 
 Only those cells are written, so formulas in other columns stay. Missing columns are added at the end of the
-header and new months at the end of the tab.
+header and new periods at the end of the tab. A spreadsheet holds at most 10 million cells; `plan` refuses to
+go over that, so choose fewer metrics (``--metrics``) or a shorter period for large backfills.
 """
 
 from collections.abc import Iterable
@@ -18,8 +20,10 @@ from ..config import SITE
 from ..metrics import LABELS, SCOPE_ORDER, sort_metrics
 from ..reduce import Row
 
-KEY_COLUMNS = ("Year", "Month")
 COVERAGE = "Coverage"
+KEY_COLUMN = {4: "Year", 7: "Month", 10: "Date", 13: "Hour"}  # by the length of the period
+MAX_CELLS = 10_000_000
+BATCH_RANGES = 2_000
 
 
 class PublishError(ValueError):
@@ -73,23 +77,27 @@ def tab_title(log: str, scope: str, titles: dict[str, str]) -> str:
 
 
 def desired_tabs(rows: Iterable[Row], titles: dict[str, str]) -> dict[str, tuple[list[str], dict]]:
-    """``{tab: (columns, {(year, month): {column: value}})}`` from monthly rows."""
+    """``{tab: (columns, {period: {column: value}})}``."""
     by_tab: dict[str, dict] = {}
     owners: dict[str, tuple[str, str]] = {}
+    keys: dict[str, str] = {}
     metrics: dict[str, set[str]] = {}
     for r in rows:
-        if len(r.period) != 7 or r.period[4] != "-":
-            raise PublishError(f"publish takes monthly rows (reduce --by month), got period {r.period!r}")
+        key = KEY_COLUMN.get(len(r.period))
+        if key is None:
+            raise PublishError(f"unexpected period {r.period!r}")
         tab = tab_title(r.log, r.scope, titles)
         if owners.setdefault(tab, (r.log, r.scope)) != (r.log, r.scope):
             raise PublishError(
                 f"tab {tab!r} would hold both {owners[tab]} and {(r.log, r.scope)}; "
                 "give the services distinct titles with --config"
             )
-        key = (r.period[:4], str(int(r.period[5:])))
-        row = by_tab.setdefault(tab, {}).setdefault(key, {"Year": int(key[0]), "Month": int(key[1])})
-        label = LABELS.get(r.metric, r.metric)
-        row[label] = r.value
+        if keys.setdefault(tab, key) != key:
+            raise PublishError(
+                f"tab {tab!r} would mix {keys[tab]} and {key} rows; publish one --by at a time"
+            )
+        row = by_tab.setdefault(tab, {}).setdefault(r.period, {key: r.period})
+        row[LABELS.get(r.metric, r.metric)] = r.value
         metrics.setdefault(tab, set()).add(r.metric)
         if r.metric == "requests":
             row[COVERAGE] = (
@@ -100,7 +108,7 @@ def desired_tabs(rows: Iterable[Row], titles: dict[str, str]) -> dict[str, tuple
     out = {}
     for tab, rows_by_key in by_tab.items():
         columns = [
-            *KEY_COLUMNS,
+            keys[tab],
             *(LABELS.get(m, m) for m in sort_metrics(metrics[tab], SCOPE_ORDER)),
             COVERAGE,
         ]
@@ -113,6 +121,7 @@ def plan(client: SheetClient, rows: Iterable[Row], titles: dict[str, str]) -> tu
     existing = set(client.tabs())
     new_tabs = []
     changes: list[Change] = []
+    cells = 0
     for tab, (columns, rows_by_key) in desired_tabs(rows, titles).items():
         current = client.values(tab) if tab in existing else []
         if tab not in existing:
@@ -124,24 +133,30 @@ def plan(client: SheetClient, rows: Iterable[Row], titles: dict[str, str]) -> tu
                 col_of[name] = len(header) + 1
                 header.append(name)
                 changes.append(Change(tab, 1, col_of[name], "", name))
-        y, m = col_of["Year"] - 1, col_of["Month"] - 1
+        k = col_of[columns[0]] - 1
         row_of = {}
         for i, values in enumerate(current[1:], 2):
-            if len(values) > max(y, m):
-                row_of.setdefault((_norm(values[y]), _norm(values[m])), i)
+            if len(values) > k:
+                row_of.setdefault(_norm(values[k]), i)
         next_row = max(len(current) + 1, 2)
-        for key in sorted(rows_by_key, key=lambda k: (int(k[0]), int(k[1]))):
-            if key in row_of:
-                r = row_of[key]
+        for period in sorted(rows_by_key):
+            if period in row_of:
+                r = row_of[period]
                 old = current[r - 1]
             else:
                 r, old = next_row, []
                 next_row += 1
-            for name, value in rows_by_key[key].items():
+            for name, value in rows_by_key[period].items():
                 c = col_of[name]
                 before = old[c - 1] if c - 1 < len(old) else ""
                 if _norm(before) != _norm(value):
                     changes.append(Change(tab, r, c, before, "" if value is None else value))
+        cells += (next_row - 1) * len(header)
+    if cells > MAX_CELLS:
+        raise PublishError(
+            f"the published tabs would hold about {cells:,} cells, over the Google Sheets limit of "
+            f"{MAX_CELLS:,}; publish fewer metrics (--metrics) or a shorter period"
+        )
     return new_tabs, changes
 
 
@@ -192,7 +207,23 @@ class GspreadClient:
         cols = max(c for _, c, _ in cells)
         if rows > ws.row_count or cols > ws.col_count:
             ws.resize(rows=max(rows, ws.row_count), cols=max(cols, ws.col_count))
-        ws.batch_update(
-            [{"range": f"{column_letter(c)}{r}", "values": [[v]]} for r, c, v in cells],
-            value_input_option=self._gspread.utils.ValueInputOption.raw,
-        )
+        ranges = [
+            {"range": f"{column_letter(c)}{r}:{column_letter(c + len(vs) - 1)}{r}", "values": [vs]}
+            for r, c, vs in runs(cells)
+        ]
+        for i in range(0, len(ranges), BATCH_RANGES):
+            ws.batch_update(
+                ranges[i : i + BATCH_RANGES], value_input_option=self._gspread.utils.ValueInputOption.raw
+            )
+
+
+def runs(cells: list[tuple[int, int, object]]) -> list[tuple[int, int, list]]:
+    """Cells grouped into ``(row, first column, values)`` runs of adjacent columns, so a new row is one
+    range instead of one range per cell."""
+    out: list[tuple[int, int, list]] = []
+    for r, c, v in sorted(cells, key=lambda x: (x[0], x[1])):
+        if out and out[-1][0] == r and out[-1][1] + len(out[-1][2]) == c:
+            out[-1][2].append(v)
+        else:
+            out.append((r, c, [v]))
+    return out

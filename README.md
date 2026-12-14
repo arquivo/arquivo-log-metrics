@@ -19,7 +19,7 @@ P=/data/log-metrics/partials/arquivo.pt_apache
 arquivo-log-metrics check   /data/logs/arquivo.pt_apache --year 2026          # missing days; exit 1 if any
 arquivo-log-metrics pending /data/logs/arquivo.pt_apache --partials $P \
   | xargs -r -n 1 arquivo-log-metrics map --config arquivo.pt.toml --partials $P
-arquivo-log-metrics reduce  $P --by month --from 2026-01 --to 2026-12 > 2026.csv
+arquivo-log-metrics reduce  $P --from 2026-01 --to 2026-12 > 2026.csv           # a row per day and scope
 arquivo-log-metrics publish --credentials sa.json --spreadsheet <id> --config arquivo.pt.toml < 2026.csv
 
 # All of the above for the scheduled run: check, pending, map, reduce, publish.
@@ -32,8 +32,8 @@ arquivo-log-metrics run --config arquivo.pt.toml --logs /data/logs/arquivo.pt_ap
 | `check` | lists days without a log file, and empty files | exit 1 if any |
 | `pending` | lists inputs whose partial is missing, unreadable, or for a different size/mtime of the input | `--outdated` also lists partials from older rules, formats or `--config`; `--force` lists everything |
 | `map` | counts one or more inputs into partials | `-` reads stdin (with `--source` for the original file); `--stdout` prints the partial |
-| `reduce` | sums partials per `hour`, `day`, `month` or `year` into CSV | `--log`, `--scope`, `--metric` filter; `--allow-incomplete` |
-| `publish` | upserts monthly CSV rows from stdin into the spreadsheet | `--dry-run` prints the cell changes |
+| `reduce` | sums partials per `day` (default), `hour`, `month` or `year` into CSV | `--format wide` (default) or `long`; `--log`, `--scope`, `--metrics` filter; `--allow-incomplete` |
+| `publish` | upserts CSV rows from stdin (either shape) into the spreadsheet | `--dry-run` prints the changes |
 | `run` | `check` + `pending` + `map` + `reduce` (+ `publish`) for `--since`..`--until` (default: the last `--days 7` days up to yesterday) | exit 1 if a day is missing or an input fails, after doing the rest |
 
 `-v` logs progress to stderr. Exit codes: 0 success, 1 problems found (missing days, failed inputs), 2 usage or
@@ -116,26 +116,42 @@ days of its period were complete (`days_measured`, `days_in_period`).
 
 ## Output
 
-`reduce` writes long-format CSV:
+`reduce` writes CSV with one row per log, day and scope (`--by` changes the period), in one of two shapes:
 
 ```
+# --format wide (default): a column per metric
+log,period,scope,days_complete,days_in_period,requests,requests_filtered,bytes_sent,…
+arquivo.pt,2026-12-01,site,1,1,73590232,72095114,1507437186968,…
+
+# --format long: a row per metric
 log,period,scope,metric,value,days_measured,days_in_period
-arquivo.pt,2026-11,site,requests,812000000,30,30
-arquivo.pt,2026-12,site,requests,,13,31
+arquivo.pt,2026-12-01,site,requests,73590232,1,1
 ```
 
-An empty value means *not measured* or *incomplete*, never zero. With `--allow-incomplete`, incomplete
-periods get the sum of what was measured.
+Every metric is written by default; `--metrics requests,requests_filtered,bytes_sent,pages` keeps only those
+(the option can be repeated), and `--scope` keeps only some scopes. An empty value means *not measured* or
+*incomplete*, never zero. With `--allow-incomplete`, incomplete periods get the sum of what was measured.
 
 `publish` writes to a spreadsheet the team creates and shares with the service account. It adds missing tabs,
 header columns and rows, and never creates or shares spreadsheets:
 
 - one tab per log for its site-wide numbers, one tab per service (named by the service `title` in the configs
   passed with `--config`);
-- one row per month, upserted by `Year` and `Month`; one column per metric, then `Coverage`, which says when
-  a month is incomplete.
+- one row per day, upserted by its `Date` (`Month` or `Year` with `--by month` or `--by year`); one column
+  per metric, then `Coverage`, which says when a day is incomplete.
 
-Only those cells are written: formulas in other columns stay. New months are added at the end of the tab.
+Only those cells are written: formulas in other columns stay. New days are added at the end of the tab.
+A spreadsheet holds at most 10 million cells, and `publish` refuses to go over it. Every metric for every
+scope of `arquivo.pt` takes about 470 cells a day, about 1.7 million for 10 years; a few metrics keep a long
+history small and quick to open. For example, two scheduled runs with two spreadsheets:
+
+```bash
+# History: a few metrics, every day since the start.
+arquivo-log-metrics run … --metrics requests,requests_filtered,bytes_sent,pages --publish --spreadsheet <history>
+# Detail: every metric for the recent days.
+arquivo-log-metrics run … --days 30 --publish --spreadsheet <detail>
+```
+
 The service-account key file is only passed to google-auth; it is never logged, copied or stored.
 
 ## Partials
