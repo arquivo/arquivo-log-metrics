@@ -24,7 +24,7 @@ networks = [
   "193.136.2.10/32", "2001:690:1fff:1600::10/128",       # loki.cert.rcts.pt
   "193.136.7.2/32", "2001:690:a00:2029:804::2/128",      # sirens.fccn.pt
 ]
-user_agents = ["HostTracker"]  # case-insensitive substrings
+user_agents = ["HostTracker", "UptimeRobot", "check_http"]  # case-insensitive substrings
 
 [robots]
 builtin = true  # the list in arquivo_log_metrics/data/robots.txt

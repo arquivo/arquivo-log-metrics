@@ -22,7 +22,8 @@ def classifier(config):
         (b"GET", b"/wayback/timemap/link/https://example.pt/", "2026-12-03", "memento"),
         (b"GET", b"/wayback/20240101120000/https://example.pt/", "2026-12-03", "replay"),
         (b"GET", b"/wayback/20240101120000mp_/https://example.pt/", "2026-12-03", "replay"),
-        (b"GET", b"/wayback/2024/https://example.pt/", "2026-12-03", None),  # not 14 digits
+        (b"GET", b"/wayback/2024/https://example.pt/", "2026-12-03", "replay"),  # redirected to a capture
+        (b"GET", b"/wayback/static/x.js", "2026-12-03", None),
         (b"GET", b"/noFrame/replay/20240101120000/https://example.pt/", "2026-12-03", "replay-noframe"),
         (b"GET", b"/noFrame/patching/record/x", "2026-12-03", "completepage-record"),
         (b"GET", b"/services/archivepagenow", "2026-12-03", "savepagenow"),
@@ -53,6 +54,8 @@ def test_services(classifier, method, path, day, expected):
         (b"193.136.7.12", rules.MONITORING),
         (b"2001:690:a00:2029::12", rules.MONITORING | rules.IPV6),
         (b"not-an-ip", 0),
+        (b"192.0.2\x00.1", 0),
+        (b"\xff\xfe", 0),
         (b"", 0),
     ],
 )
@@ -68,6 +71,11 @@ def test_ip_flags(classifier, ip, flags):
         (b"Mozilla/5.0 (Linux; Android 10; Cubot X30) AppleWebKit/537.36", 0),
         (b"python-requests/2.32.3", rules.ROBOT),
         (b"Mozilla/5.0 (compatible; hosttracker/2.0)", rules.MONITORING),
+        (b"check_http/v2.2 (monitoring-plugins 2.2)", rules.MONITORING),
+        (
+            b"Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)",
+            rules.MONITORING | rules.ROBOT,
+        ),
     ],
 )
 def test_ua_flags(classifier, ua, flags):
