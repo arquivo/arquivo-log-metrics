@@ -13,7 +13,7 @@ from .cpu import available_cpus
 from .discover import check, pending
 from .mapper import map_input, output_path_for
 from .outputs import gsheets
-from .outputs.csv import CsvError, read_rows, write_rows
+from .outputs.csv import SHAPES, CsvError, read_rows, write_rows
 from .partial import PartialError, write_partial
 from .reader import DEFAULT_BLOCK_SIZE
 from .reduce import BY, ReduceError, load_partials, parse_bound, reduce_log, warn_incomplete
@@ -125,6 +125,12 @@ def cmd_map(args) -> int:
     return EXIT_OK if ok else EXIT_PROBLEMS
 
 
+def _names(values: list[str] | None) -> set[str] | None:
+    """Names from repeatable, comma-separated options (``--metrics a,b --metrics c``)."""
+    names = {n.strip() for v in values or [] for n in v.split(",") if n.strip()}
+    return names or None
+
+
 def _reduce(partials: list[str], args, start: date | None, end: date | None) -> list:
     logs = set(args.log) if getattr(args, "log", None) else None
     rows = []
@@ -134,8 +140,8 @@ def _reduce(partials: list[str], args, start: date | None, end: date | None) -> 
             args.by,
             start,
             end,
-            set(args.scope) if getattr(args, "scope", None) else None,
-            set(args.metric) if getattr(args, "metric", None) else None,
+            _names(getattr(args, "scope", None)),
+            _names(getattr(args, "metrics", None)),
             args.allow_incomplete,
         )
     warn_incomplete(rows)
@@ -147,7 +153,7 @@ def cmd_reduce(args) -> int:
     rows = _reduce(args.partials, args, start, end)
     if not rows:
         log.warning("no data for the selected logs and period")
-    write_rows(rows, sys.stdout)
+    write_rows(rows, sys.stdout, args.format)
     return EXIT_OK
 
 
@@ -167,8 +173,14 @@ def _publish(rows, args) -> int:
     new_tabs, changes = gsheets.plan(client, rows, titles)
     for tab in new_tabs:
         print(f"+ tab {tab}")
+    per_tab: dict[str, list] = {}
     for ch in changes:
-        print(f"{ch.tab}!{ch.a1}: {ch.old!r} → {ch.new!r}")
+        per_tab.setdefault(ch.tab, []).append(ch)
+    for tab, chs in per_tab.items():
+        updated = [ch for ch in chs if ch.old not in ("", None)]
+        print(f"{tab}: {len(chs)} cells to write, {len(updated)} of them replace a value")
+        for ch in updated:
+            print(f"  {tab}!{ch.a1}: {ch.old!r} → {ch.new!r}")
     if args.dry_run:
         log.info("dry run: %d new tabs, %d cells to write", len(new_tabs), len(changes))
         return EXIT_OK
@@ -209,15 +221,12 @@ def cmd_run(args) -> int:
     if not all(results):
         status = EXIT_PROBLEMS
 
-    start = since.replace(day=1)
-    end = parse_bound(f"{until.year:04d}-{until.month:02d}", "month", True)
-    args.by = "month"
-    rows = _reduce([args.partials], args, start, end)
+    rows = _reduce([args.partials], args, since, until)
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="") as f:
-            write_rows(rows, f)
+            write_rows(rows, f, args.format)
     else:
-        write_rows(rows, sys.stdout)
+        write_rows(rows, sys.stdout, args.format)
 
     if args.publish:
         status = max(status, _publish(rows, args))
@@ -284,16 +293,27 @@ def build_parser() -> argparse.ArgumentParser:
     def reduce_args(sp):
         sp.add_argument("--log", action="append", help="only this log (repeatable)")
         sp.add_argument("--scope", action="append", help="only this scope: site or a service (repeatable)")
-        sp.add_argument("--metric", action="append", help="only this metric (repeatable)")
+        sp.add_argument(
+            "--metrics",
+            action="append",
+            metavar="NAMES",
+            help="only these metrics, comma-separated (repeatable; default: every metric)",
+        )
+        sp.add_argument("--by", choices=BY, default="day", help="period of each row (default: day)")
+        sp.add_argument(
+            "--format",
+            choices=SHAPES,
+            default="wide",
+            help="wide: a column per metric (default); long: a row per metric",
+        )
         sp.add_argument(
             "--allow-incomplete",
             action="store_true",
             help="give values for periods with missing days (sum of the measured days)",
         )
 
-    s = sub.add_parser("reduce", help="sum partials per period into long-format CSV")
+    s = sub.add_parser("reduce", help="sum partials per period into CSV")
     s.add_argument("partials", nargs="+", help="partials directory")
-    s.add_argument("--by", choices=BY, default="month")
     s.add_argument("--from", dest="since", metavar="PERIOD", help="YYYY, YYYY-MM or YYYY-MM-DD")
     s.add_argument("--to", dest="until", metavar="PERIOD", help="YYYY, YYYY-MM or YYYY-MM-DD")
     reduce_args(s)
@@ -304,7 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--spreadsheet", required=required, help="spreadsheet id")
         sp.add_argument("--dry-run", action="store_true", help="print the changes without writing them")
 
-    s = sub.add_parser("publish", help="upsert monthly CSV rows (stdin) into the spreadsheet")
+    s = sub.add_parser("publish", help="upsert CSV rows from reduce (stdin) into the spreadsheet")
     publish_args(s, True)
     s.add_argument(
         "--config", action="append", help="config files, for the services' tab titles (repeatable)"
@@ -327,7 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="map M files at a time, sharing the workers (default 1)",
     )
     s.add_argument("--output", help="write the CSV here instead of stdout")
-    s.add_argument("--publish", action="store_true", help="publish the months covered to the spreadsheet")
+    s.add_argument("--publish", action="store_true", help="publish the rows to the spreadsheet")
     publish_args(s, False)
     reduce_args(s)
     workers(s)

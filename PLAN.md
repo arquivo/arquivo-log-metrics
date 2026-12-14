@@ -322,16 +322,21 @@ worker: parse + classify each line ─▶ counters ─▶ reader adds them up �
 
 ### 5.5 Output: CSV and the new spreadsheet
 
-- `reduce` writes long-format CSV: `log, period, scope, metric, value, days_measured, days_in_period`. It's easy to
-  filter, diff, and load into anything.
+- `reduce` writes CSV with one row per log, day and scope and a column per metric (`--format wide`, the default),
+  or one row per metric (`--format long`: `log, period, scope, metric, value, days_measured, days_in_period`).
+  Every metric is written unless `--metrics` selects some.
 - `publish` writes to a **new** spreadsheet that the team creates and shares with the service account. The tool
   creates missing tabs and header rows; it never creates or shares spreadsheets. The layout is the tool's:
   - one tab per log for site-wide numbers (`arquivo.pt`, `memorial`, `sobre`);
   - one tab per service: TextSearch, ImageSearch, CDX, Memento, SavePageNow, SavePageNow record, CompletePage,
     CompletePage record, Arquivo404, …;
-  - one row per month: `Year, Month, Requests, Filtered requests, Bytes sent, …` (plus `Pages` if §4.1.1 keeps it).
-- Rows are upserted by `(Year, Month)`, so re-running a month overwrites only that row. Only counter columns are
-  written; any ratios are sheet formulas.
+  - one row per day: `Date, Requests, Filtered requests, Bytes sent, …, Coverage`.
+- Rows are upserted by `Date`, so re-running a day overwrites only that row. Only counter columns are written; any
+  ratios are sheet formulas.
+- A spreadsheet holds at most 10 million cells; every metric for every scope of `arquivo.pt` is about 470 a day
+  (1.7 million for 10 years). Two spreadsheets keep each one quick to use: a history with a few metrics
+  (`--metrics requests,requests_filtered,bytes_sent,pages`) since the start, and a detail one with every metric for
+  the recent days.
 - The distinct-IP column is not carried over. Previous months are filled by running the tool manually over the
   archive.
 

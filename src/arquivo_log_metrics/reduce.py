@@ -26,6 +26,7 @@ from .partial import iter_partial_paths, read_partial
 log = logging.getLogger(__name__)
 
 BY = ("hour", "day", "month", "year")
+MAX_WARNINGS = 10
 
 
 class ReduceError(ValueError):
@@ -131,16 +132,19 @@ class LogPartials:
         names = {m for p in self.partials for m in p[key]}
         return sort_metrics(names, HOURLY_ORDER if hourly else SCOPE_ORDER)
 
-    def is_measured(self, day: date, scope: str, metric: str, hourly: bool) -> bool:
+    def coverage(self, day: date, scope: str, metric: str, hourly: bool) -> tuple[bool, bool]:
+        """``(complete, measured)``: whether every input the day needs measured the metric, and whether one
+        of the inputs that overlap the day did (the next day's input, with only late lines, doesn't count)."""
         key = "_measured_hourly" if hourly else "_measured"
-        for d in required_inputs(day, self.timezone):
-            ps = self.by_date.get(d)
-            if not ps:
-                return False
-            for p in ps:
-                if scope not in p["_scopes"] or metric not in p[key]:
-                    return False
-        return True
+        complete, measured = True, False
+        needed = required_inputs(day, self.timezone)
+        for i, d in enumerate(needed):
+            for p in self.by_date.get(d) or [None]:
+                if p is not None and scope in p["_scopes"] and metric in p[key]:
+                    measured = measured or i < len(needed) - 1
+                else:
+                    complete = False
+        return complete, measured
 
     def data_days(self) -> list[date]:
         return sorted({date.fromisoformat(d) for p in self.partials for d in p["days"]})
@@ -185,6 +189,8 @@ def reduce_log(
     data_days = lp.data_days()
     if not data_days:
         return []
+    # Without bounds, only periods with data get a row; with bounds, every period does, so gaps show.
+    only_with_data = start is None and end is None
     start = start or data_days[0]
     end = end or data_days[-1]
     if start > end:
@@ -226,31 +232,39 @@ def reduce_log(
                 periods[f"{d.isoformat()}T{h:02d}"].append(d)
         else:
             periods[period_of(d, by)].append(d)
+    if only_with_data:
+        with_data = set(data_days)
+        periods = {k: ds for k, ds in periods.items() if any(d in with_data for d in ds)}
 
     rows = []
     for period, period_days in periods.items():
         keys = [period] if hourly else [d.isoformat() for d in period_days]
         for scope in scope_list:
             for metric in metric_list:
-                n_measured = sum(1 for d in period_days if lp.is_measured(d, scope, metric, hourly))
+                cov = [lp.coverage(d, scope, metric, hourly) for d in period_days]
+                n_complete = sum(1 for complete, _ in cov if complete)
+                measured = any(m for _, m in cov)
                 total = sum(values.get((k, scope, metric), 0) for k in keys)
-                complete = n_measured == len(period_days)
-                value = total if n_measured and (complete or allow_incomplete) else None
-                rows.append(Row(lp.name, period, scope, metric, value, n_measured, len(period_days)))
+                value = total if n_complete == len(period_days) or (allow_incomplete and measured) else None
+                rows.append(Row(lp.name, period, scope, metric, value, n_complete, len(period_days)))
     return rows
 
 
 def warn_incomplete(rows: list[Row]) -> int:
-    """Log one line per incomplete (log, period); return how many there are."""
+    """Log one line per incomplete log and period (per day for hourly periods); return how many."""
     worst: dict[tuple[str, str], Row] = {}
     for r in rows:
         if r.days_measured < r.days_in_period:
-            k = (r.log, r.period)
+            k = (r.log, r.period[:10])
             if k not in worst or r.days_measured < worst[k].days_measured:
                 worst[k] = r
-    for (name, period), r in sorted(worst.items()):
+    items = sorted(worst.items())
+    if len(items) > MAX_WARNINGS:
+        log.warning("%d incomplete periods; the first %d:", len(items), MAX_WARNINGS)
+    for (name, period), r in items[:MAX_WARNINGS]:
         log.warning(
-            "%s %s: incomplete, %d of %d days measured (e.g. %s %s)",
+            "%s %s: incomplete, %d of %d days complete (e.g. %s %s); "
+            "a day needs the inputs of the UTC days it overlaps and of the next day",
             name,
             period,
             r.days_measured,
