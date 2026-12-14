@@ -1,0 +1,39 @@
+# arquivo-log-metrics configuration for the memorial.arquivo.pt access log (/data/logs/memorial.arquivo.pt_apache).
+# Site-wide counters only: services are added once their paths are known.
+
+log = "memorial.arquivo.pt"
+# auto: detected per tar member (apache:vhost has %v after the timestamp; older years may differ).
+format = "auto"
+timezone = "Europe/Lisbon"
+default_vhost = "memorial.arquivo.pt"
+
+# Excluded from requests_filtered and counted in requests_internal.
+[filters.internal]
+networks = [
+  # private, loopback and link-local
+  "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+  "::1/128", "fc00::/7", "fe80::/10",
+  # FCCN networks, as in AWStats SkipHosts
+  "193.136.44.0/24", "193.136.192.0/24", "2001:690:2080:8009::/64",
+]
+
+# Excluded from requests_filtered and counted in requests_monitoring.
+[filters.monitoring]
+networks = [
+  "193.136.7.12/32", "2001:690:a00:2029::12/128",        # icinga.fccn.pt
+  "193.136.2.10/32", "2001:690:1fff:1600::10/128",       # loki.cert.rcts.pt
+  "193.136.7.2/32", "2001:690:a00:2029:804::2/128",      # sirens.fccn.pt
+]
+user_agents = ["HostTracker"]  # case-insensitive substrings
+
+[robots]
+builtin = true  # the list in arquivo_log_metrics/data/robots.txt
+patterns = []   # extra regular expressions
+
+# Best-effort page views: GET, status 2xx/304, filtered requests only.
+[pages]
+enabled = true
+static_extensions = [
+  "css", "js", "gif", "jpg", "jpeg", "png", "bmp", "ico", "svg", "webp", "woff", "woff2", "eot", "rss", "xml",
+  "swf", "map",
+]

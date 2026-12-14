@@ -1,0 +1,132 @@
+# arquivo-log-metrics configuration for the arquivo.pt access log (/data/logs/arquivo.pt_apache).
+# Changing this file changes its hash, recorded in every partial: `pending --outdated --config` then lists
+# the inputs mapped with an older version.
+
+log = "arquivo.pt"
+# auto: detected per tar member from its first lines (Apache combined/combinedreqtime, or Caddy JSON).
+format = "auto"
+timezone = "Europe/Lisbon"
+default_vhost = "arquivo.pt"
+
+# Excluded from requests_filtered and counted in requests_internal.
+[filters.internal]
+networks = [
+  # private, loopback and link-local
+  "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+  "::1/128", "fc00::/7", "fe80::/10",
+  # FCCN networks, as in AWStats SkipHosts
+  "193.136.44.0/24", "193.136.192.0/24", "2001:690:2080:8009::/64",
+]
+
+# Excluded from requests_filtered and counted in requests_monitoring.
+[filters.monitoring]
+networks = [
+  "193.136.7.12/32", "2001:690:a00:2029::12/128",        # icinga.fccn.pt
+  "193.136.2.10/32", "2001:690:1fff:1600::10/128",       # loki.cert.rcts.pt
+  "193.136.7.2/32", "2001:690:a00:2029:804::2/128",      # sirens.fccn.pt
+]
+user_agents = ["HostTracker"]  # case-insensitive substrings
+
+[robots]
+builtin = true  # the list in arquivo_log_metrics/data/robots.txt
+patterns = []   # extra regular expressions
+
+# Best-effort page views: GET, status 2xx/304, filtered requests only.
+[pages]
+enabled = true
+static_extensions = [
+  "css", "js", "gif", "jpg", "jpeg", "png", "bmp", "ico", "svg", "webp", "woff", "woff2", "eot", "rss", "xml",
+  "swf", "map",
+]
+# APIs and endpoints called by pages, not pages themselves.
+exclude_prefixes = [
+  "/textsearch", "/imagesearch", "/wayback/cdx", "/wayback/timemap", "/save/now/record",
+  "/noFrame/patching/record", "/arquivo404server", "/arquivo404.js",
+]
+
+# Replay: the segment after the prefix is a timestamp with an optional pywb modifier. Only the listed
+# modifiers are page views ("" is no modifier). The framed URL /wayback/<ts>/<url> loads its content from
+# /wayback/<ts>mp_/<url>, and navigation inside the frame only loads mp_ URLs, so mp_ counts each page once.
+[[pages.replay]]
+prefix = "/wayback"
+page_modifiers = ["mp_"]
+
+[[pages.replay]]
+prefix = "/noFrame/replay"
+page_modifiers = ["", "mp_"]
+
+# Services. A request counts in the first service whose method and one of whose paths match. Prefixes
+# match on a segment boundary; `pattern` (a regular expression on the path) narrows a prefix; `since` and
+# `until` (exclusive) limit a path to the local days it was in use.
+
+[[services]]
+name = "textsearch"
+title = "Arquivo.pt API (TextSearch)"
+methods = ["GET"]
+paths = [{ prefix = "/textsearch" }]
+
+[[services]]
+name = "imagesearch"
+title = "ImageSearch API"
+methods = ["GET"]
+paths = [{ prefix = "/imagesearch" }]
+
+[[services]]
+name = "cdx"
+title = "CDX Server API"
+methods = ["GET"]
+paths = [{ prefix = "/wayback/cdx" }]
+
+[[services]]
+name = "memento"
+title = "Memento API"
+methods = ["GET"]
+paths = [{ prefix = "/wayback/timemap" }]
+
+[[services]]
+name = "savepagenow"
+title = "SavePageNow"
+methods = ["GET"]
+paths = [{ prefix = "/services/savepagenow" }, { prefix = "/services/archivepagenow" }]
+
+[[services]]
+name = "savepagenow-record"
+title = "SavePageNow record"
+methods = ["GET"]
+paths = [{ prefix = "/save/now/record" }]
+
+[[services]]
+name = "completepage"
+title = "CompletePage"
+methods = ["GET"]
+paths = [{ prefix = "/services/complete-page" }]
+
+[[services]]
+name = "completepage-record"
+title = "CompletePage record"
+methods = ["GET"]
+paths = [{ prefix = "/noFrame/patching/record" }]
+
+[[services]]
+name = "arquivo404"
+title = "Arquivo404"
+methods = ["GET"]
+paths = [{ prefix = "/arquivo404server" }, { prefix = "/arquivo404.js", until = "2022-10-17" }]
+
+[[services]]
+name = "replay"
+title = "Replay (framed)"
+methods = ["GET"]
+paths = [{ prefix = "/wayback", pattern = "^/wayback/[0-9]{14}" }]
+
+[[services]]
+name = "replay-noframe"
+title = "Replay (noFrame)"
+methods = ["GET"]
+paths = [{ prefix = "/noFrame/replay" }]
+
+[[services]]
+name = "search-ui"
+title = "Search UI"
+methods = ["GET"]
+paths = [{ prefix = "/page/search" }, { prefix = "/image/search" }]

@@ -1,0 +1,36 @@
+# User-Agents that declare themselves as robots or automated clients.
+#
+# One regular expression per line, matched case-insensitively anywhere in the User-Agent. This list only
+# finds clients that say what they are: much automated traffic uses a browser User-Agent, so the counter
+# `requests_declared_robot` is not a measure of robot traffic.
+#
+# Changing this list changes the meaning of `requests_declared_robot`: bump RULES_VERSION in rules.py.
+
+# Crawlers and bots by name ("Googlebot/2.1", "bingbot", "DuckDuckBot-Https"; not the "Cubot" phone).
+(?<!cu)bot\b
+crawl
+spider
+slurp
+archiver
+# The convention for robots: a contact URL in the User-Agent ("+http://www.google.com/bot.html").
+\+https?://
+# HTTP libraries and command-line clients.
+^curl/
+^wget/
+^python-requests/
+^python-urllib/
+^python-httpx/
+^aiohttp/
+^go-http-client/
+^java/
+^okhttp/
+^axios/
+^node-fetch/
+^undici
+^libwww-perl/
+^scrapy/
+^apache-httpclient/
+^guzzlehttp/
+# Headless browsers that say so.
+headlesschrome
+phantomjs

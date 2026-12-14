@@ -1,0 +1,498 @@
+{
+ "config_sha256": "981e41c477a257d8a478835043a27239783fbda5eaf67a2d401e86ca21163379",
+ "created": "2026-12-14T09:42:50Z",
+ "days": {
+  "2026-12-01": {
+   "hours": {
+    "23": {
+     "site": {
+      "duration_ge_10s": 1,
+      "requests": 1
+     }
+    }
+   },
+   "scopes": {
+    "site": {
+     "duration_10_60s": 1,
+     "duration_count": 1,
+     "duration_us_sum": 15000000,
+     "method_get": 1,
+     "requests": 1,
+     "requests_monitoring": 1,
+     "status_3xx": 1
+    }
+   }
+  },
+  "2026-12-02": {
+   "hours": {
+    "01": {
+     "site": {
+      "requests": 1
+     },
+     "textsearch": {
+      "requests": 1
+     }
+    },
+    "02": {
+     "site": {
+      "bytes_sent": 39511,
+      "duration_ge_10s": 1,
+      "requests": 1
+     }
+    },
+    "03": {
+     "cdx": {
+      "bytes_sent": 4321,
+      "requests": 1
+     },
+     "search-ui": {
+      "bytes_sent": 89587,
+      "duration_ge_10s": 1,
+      "requests": 1,
+      "status_5xx": 1
+     },
+     "site": {
+      "bytes_sent": 93908,
+      "duration_ge_10s": 2,
+      "requests": 3,
+      "status_5xx": 1
+     }
+    },
+    "05": {
+     "replay": {
+      "bytes_sent": 43586,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 162252,
+      "requests": 3
+     }
+    },
+    "07": {
+     "site": {
+      "requests": 2,
+      "status_5xx": 1
+     },
+     "textsearch": {
+      "requests": 1
+     }
+    },
+    "09": {
+     "replay": {
+      "duration_ge_10s": 1,
+      "requests": 1
+     },
+     "savepagenow-record": {
+      "bytes_sent": 46996,
+      "duration_ge_10s": 1,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 118330,
+      "duration_ge_10s": 3,
+      "requests": 3
+     }
+    },
+    "10": {
+     "cdx": {
+      "bytes_sent": 69399,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 69399,
+      "requests": 1
+     }
+    },
+    "11": {
+     "replay": {
+      "bytes_sent": 79971,
+      "duration_ge_10s": 1,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 154565,
+      "duration_ge_10s": 2,
+      "requests": 3
+     }
+    },
+    "12": {
+     "completepage-record": {
+      "requests": 1
+     },
+     "site": {
+      "duration_ge_10s": 1,
+      "requests": 2
+     }
+    },
+    "13": {
+     "site": {
+      "requests": 1
+     }
+    },
+    "14": {
+     "arquivo404": {
+      "requests": 1
+     },
+     "site": {
+      "requests": 2
+     }
+    },
+    "15": {
+     "site": {
+      "requests": 2
+     },
+     "textsearch": {
+      "requests": 1
+     }
+    },
+    "16": {
+     "site": {
+      "bytes_sent": 26966,
+      "duration_ge_10s": 1,
+      "requests": 1
+     }
+    },
+    "17": {
+     "replay": {
+      "bytes_sent": 19794,
+      "requests": 2
+     },
+     "search-ui": {
+      "duration_ge_10s": 1,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 103698,
+      "duration_ge_10s": 1,
+      "requests": 4
+     }
+    },
+    "18": {
+     "imagesearch": {
+      "requests": 1
+     },
+     "replay-noframe": {
+      "duration_ge_10s": 1,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 43059,
+      "duration_ge_10s": 1,
+      "requests": 3
+     },
+     "textsearch": {
+      "bytes_sent": 43059,
+      "requests": 1
+     }
+    },
+    "19": {
+     "savepagenow-record": {
+      "bytes_sent": 51617,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 51617,
+      "requests": 1
+     }
+    },
+    "20": {
+     "replay": {
+      "bytes_sent": 21834,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 37419,
+      "requests": 2
+     }
+    },
+    "21": {
+     "imagesearch": {
+      "bytes_sent": 60084,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 128402,
+      "duration_ge_10s": 1,
+      "requests": 2
+     }
+    },
+    "22": {
+     "imagesearch": {
+      "bytes_sent": 38585,
+      "requests": 1
+     },
+     "replay": {
+      "bytes_sent": 92483,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 131068,
+      "requests": 2
+     }
+    },
+    "23": {
+     "search-ui": {
+      "bytes_sent": 99470,
+      "requests": 1
+     },
+     "site": {
+      "bytes_sent": 99470,
+      "requests": 1
+     }
+    }
+   },
+   "scopes": {
+    "arquivo404": {
+     "duration_1_10s": 1,
+     "duration_count": 1,
+     "duration_us_sum": 1500000,
+     "method_get": 1,
+     "requests": 1,
+     "requests_blocked_other": 1,
+     "status_2xx": 1
+    },
+    "cdx": {
+     "bytes_sent": 73720,
+     "duration_1_10s": 1,
+     "duration_count": 2,
+     "duration_lt_10ms": 1,
+     "duration_us_sum": 1500500,
+     "method_get": 2,
+     "requests": 2,
+     "requests_blocked_ip": 2,
+     "requests_declared_robot": 1,
+     "status_2xx": 2
+    },
+    "completepage-record": {
+     "duration_1_10s": 1,
+     "duration_count": 1,
+     "duration_us_sum": 1500000,
+     "method_get": 1,
+     "requests": 1,
+     "requests_blocked_signature": 1,
+     "status_1xx": 1
+    },
+    "imagesearch": {
+     "bytes_sent": 98669,
+     "duration_100ms_1s": 1,
+     "duration_count": 3,
+     "duration_lt_10ms": 2,
+     "duration_us_sum": 151000,
+     "method_get": 3,
+     "requests": 3,
+     "requests_blocked_useragent": 1,
+     "requests_declared_robot": 2,
+     "requests_filtered": 1,
+     "requests_ipv6": 2,
+     "requests_monitoring": 1,
+     "status_1xx": 2,
+     "status_2xx": 1
+    },
+    "replay": {
+     "bytes_sent": 257668,
+     "duration_100ms_1s": 2,
+     "duration_10_100ms": 1,
+     "duration_10_60s": 1,
+     "duration_count": 7,
+     "duration_ge_60s": 1,
+     "duration_lt_10ms": 2,
+     "duration_us_sum": 90316000,
+     "method_get": 7,
+     "requests": 7,
+     "requests_blocked_other": 3,
+     "requests_blocked_useragent": 2,
+     "requests_declared_robot": 3,
+     "requests_filtered": 2,
+     "requests_internal": 2,
+     "requests_ipv6": 3,
+     "requests_monitoring": 2,
+     "status_1xx": 1,
+     "status_2xx": 3,
+     "status_3xx": 1,
+     "status_403": 1,
+     "status_429": 1,
+     "status_4xx": 2
+    },
+    "replay-noframe": {
+     "duration_count": 1,
+     "duration_ge_60s": 1,
+     "duration_us_sum": 75000000,
+     "method_get": 1,
+     "requests": 1,
+     "requests_monitoring": 1,
+     "status_2xx": 1
+    },
+    "savepagenow-record": {
+     "bytes_sent": 98613,
+     "duration_10_60s": 1,
+     "duration_1_10s": 1,
+     "duration_count": 2,
+     "duration_us_sum": 16500000,
+     "method_get": 2,
+     "requests": 2,
+     "requests_blocked_signature": 1,
+     "requests_filtered": 1,
+     "status_2xx": 2
+    },
+    "search-ui": {
+     "bytes_sent": 189057,
+     "duration_100ms_1s": 1,
+     "duration_10_60s": 1,
+     "duration_count": 3,
+     "duration_ge_60s": 1,
+     "duration_us_sum": 90150000,
+     "method_get": 3,
+     "pages": 1,
+     "requests": 3,
+     "requests_blocked_other": 1,
+     "requests_declared_robot": 3,
+     "requests_filtered": 2,
+     "status_2xx": 2,
+     "status_503": 1,
+     "status_5xx": 1
+    },
+    "site": {
+     "bytes_sent": 1259664,
+     "duration_100ms_1s": 8,
+     "duration_10_100ms": 5,
+     "duration_10_60s": 6,
+     "duration_1_10s": 8,
+     "duration_count": 40,
+     "duration_ge_60s": 7,
+     "duration_lt_10ms": 6,
+     "duration_us_sum": 628278000,
+     "method_get": 30,
+     "method_other": 9,
+     "method_post": 1,
+     "pages": 2,
+     "requests": 40,
+     "requests_blocked_ip": 3,
+     "requests_blocked_other": 8,
+     "requests_blocked_signature": 2,
+     "requests_blocked_useragent": 4,
+     "requests_declared_robot": 16,
+     "requests_filtered": 16,
+     "requests_internal": 5,
+     "requests_ipv6": 12,
+     "requests_monitoring": 9,
+     "status_1xx": 7,
+     "status_2xx": 22,
+     "status_3xx": 2,
+     "status_403": 4,
+     "status_404": 2,
+     "status_429": 1,
+     "status_4xx": 7,
+     "status_503": 2,
+     "status_5xx": 2
+    },
+    "textsearch": {
+     "bytes_sent": 43059,
+     "duration_100ms_1s": 1,
+     "duration_10_100ms": 2,
+     "duration_1_10s": 1,
+     "duration_count": 4,
+     "duration_us_sum": 1680000,
+     "method_get": 4,
+     "requests": 4,
+     "requests_filtered": 2,
+     "requests_internal": 1,
+     "requests_ipv6": 2,
+     "requests_monitoring": 1,
+     "status_1xx": 1,
+     "status_2xx": 2,
+     "status_3xx": 1
+    }
+   }
+  }
+ },
+ "format": "arquivo-log-metrics/partial",
+ "format_version": 1,
+ "input": {
+  "date": "2026-12-02",
+  "members": [
+   {
+    "lines": 42,
+    "name": "logfile.2026-12-02",
+    "parser": "apache:combinedreqtime"
+   }
+  ],
+  "mtime": "2026-12-14T09:42:50Z",
+  "name": "logfile.2026-12-02.tar.gz",
+  "size": 1384
+ },
+ "log": "arquivo.pt",
+ "measured": [
+  "requests",
+  "requests_filtered",
+  "bytes_sent",
+  "pages",
+  "requests_internal",
+  "requests_monitoring",
+  "requests_blocked_ip",
+  "requests_blocked_useragent",
+  "requests_blocked_signature",
+  "requests_blocked_other",
+  "requests_declared_robot",
+  "requests_ipv6",
+  "method_get",
+  "method_head",
+  "method_post",
+  "method_other",
+  "status_1xx",
+  "status_2xx",
+  "status_3xx",
+  "status_4xx",
+  "status_5xx",
+  "status_other",
+  "status_403",
+  "status_404",
+  "status_429",
+  "status_503",
+  "duration_us_sum",
+  "duration_count",
+  "duration_lt_10ms",
+  "duration_10_100ms",
+  "duration_100ms_1s",
+  "duration_1_10s",
+  "duration_10_60s",
+  "duration_ge_60s"
+ ],
+ "measured_hourly": [
+  "requests",
+  "bytes_sent",
+  "status_5xx",
+  "duration_ge_10s"
+ ],
+ "quality": {
+  "first_ts": "2026-12-01T23:59:55Z",
+  "last_ts": "2026-12-02T23:19:01Z",
+  "lines_parsed": 41,
+  "lines_read": 42,
+  "lines_rejected": {
+   "bad_format": 1
+  }
+ },
+ "rules_version": 1,
+ "run": {
+  "decompressor": "isal",
+  "seconds": 0.0,
+  "workers": 0
+ },
+ "scopes": [
+  "site",
+  "textsearch",
+  "imagesearch",
+  "cdx",
+  "memento",
+  "savepagenow",
+  "savepagenow-record",
+  "completepage",
+  "completepage-record",
+  "arquivo404",
+  "replay",
+  "replay-noframe",
+  "search-ui"
+ ],
+ "timezone": "Europe/Lisbon",
+ "tool_version": "0.0.0"
+}
