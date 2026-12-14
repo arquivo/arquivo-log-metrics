@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.3.0 (2026-12-14)
+
+### Features
+
+- **cli**: Leave files out with --exclude, and stop early on read-only partials
+  ([`c2d9f9e`](https://github.com/arquivo/arquivo-log-metrics/commit/c2d9f9ef25a4fbf7b1e50af155a092c5cf7909ef))
+
+
 ## v1.2.0 (2026-12-14)
 
 ### Features

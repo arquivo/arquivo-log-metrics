@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arquivo-log-metrics"
-version = "1.2.0"
+version = "1.3.0"
 description = "Monthly metrics (requests, bytes, services) from Arquivo.pt web server access logs, as summable counters"
 readme = "README.md"
 requires-python = ">=3.11"
