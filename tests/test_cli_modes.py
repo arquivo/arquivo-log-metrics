@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import os
 import sys
 
 import pytest
@@ -407,3 +408,132 @@ def test_stdout_partial_is_json(logs, capsys, config_path):
     )
     p = json.loads(capsys.readouterr().out)
     assert p["format"] == "arquivo-log-metrics/partial" and p["input"]["date"] == "2026-11-29"
+
+
+# -- read-only partials, failed writes, --exclude ------------------------------------------------------------
+
+needs_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root can write to read-only directories")
+
+
+@needs_permissions
+def test_run_stops_before_mapping_when_partials_are_read_only(
+    logs, tmp_path, config_path, caplog, monkeypatch
+):
+    partials = tmp_path / "p"
+    partials.mkdir()
+    partials.chmod(0o555)
+    mapped = []
+    monkeypatch.setattr(cli, "map_input", lambda *a, **k: mapped.append(a))
+    try:
+        assert (
+            run(
+                "run",
+                "--config",
+                config_path,
+                "--logs",
+                logs,
+                "--partials",
+                partials,
+                "--pattern",
+                "logfile.2026-*",
+            )
+            == 2
+        )
+        assert (
+            run("map", "--config", config_path, "--partials", partials, logs / "logfile.2026-11-29.tar.gz")
+            == 2
+        )
+        # A dry run only reads, so a read-only mount is fine.
+        assert (
+            run(
+                "run",
+                "--config",
+                config_path,
+                "--logs",
+                logs,
+                "--partials",
+                partials,
+                "--pattern",
+                "logfile.2026-*",
+                "--dry-run",
+            )
+            == 0
+        )
+    finally:
+        partials.chmod(0o755)
+    assert mapped == []
+    assert "not writable" in caplog.text and "mount it read-write" in caplog.text
+
+
+def test_a_failed_write_fails_that_input_only(logs, tmp_path, config_path, caplog, monkeypatch):
+    real = cli.write_partial
+
+    def write(path, data):
+        if "11-30" in path.name:
+            raise OSError(28, "No space left on device")
+        real(path, data)
+
+    monkeypatch.setattr(cli, "write_partial", write)
+    partials = tmp_path / "p"
+    assert (
+        run(
+            "run",
+            "--config",
+            config_path,
+            "--logs",
+            logs,
+            "--partials",
+            partials,
+            "--workers",
+            "0",
+            "--pattern",
+            "logfile.2026-*",
+            "--output",
+            tmp_path / "out.csv",
+        )
+        == 1
+    )
+    assert "cannot write" in caplog.text and "No space left on device" in caplog.text
+    assert len(list((partials / "2026").iterdir())) == 3
+
+
+def test_exclude_leaves_files_out(logs, tmp_path, config_path, capsys, caplog):
+    (logs / "logfile.2026-11-30.p105.example.pt").write_text(
+        "\n".join(synth.day_lines("apache:combinedreqtime", "2026-11-30", 10)) + "\n"
+    )
+    assert run("check", logs, "--since", "2026-11-29", "--until", "2026-12-02") == 0
+    assert "several files" in caplog.text and "--exclude" in caplog.text
+    assert run("pending", logs, "--partials", tmp_path / "p") == 0
+    assert len(capsys.readouterr().out.split()) == 5
+    assert run("pending", logs, "--partials", tmp_path / "p", "--exclude", "*.p105.*") == 0
+    assert len(capsys.readouterr().out.split()) == 4
+    assert (
+        run(
+            "run",
+            "--config",
+            config_path,
+            "--logs",
+            logs,
+            "--partials",
+            tmp_path / "p",
+            "--dry-run",
+            "--since",
+            "2026-11-29",
+            "--until",
+            "2026-12-02",
+            "--pattern",
+            "logfile.2026-*",
+            "--exclude",
+            "*.p1*",
+            "--exclude",
+            "*12-02*",
+        )
+        == 1
+    )
+    lines = tsv(capsys.readouterr().out)
+    assert [line[1].rsplit("/", 1)[1] for line in lines if line[0] == "map"] == [
+        "logfile.2026-11-29.tar.gz",
+        "logfile.2026-11-30.tar.gz",
+        "logfile.2026-12-01.tar.gz",
+    ]
+    assert ["missing", "2026-12-02", "2026-12-02", "1"] in lines  # an excluded file doesn't count as present

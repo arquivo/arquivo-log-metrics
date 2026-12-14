@@ -37,8 +37,8 @@ arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P --patte
 
 | Command | Does | Notes |
 |---|---|---|
-| `check` | lists days without a log file, and empty files | `--pattern`; exit 1 if any |
-| `pending` | lists inputs whose partial is missing, unreadable, or for a different size/mtime of the input | `--pattern`; `--outdated` also lists partials from older rules, formats or `--config`; `--force` lists everything |
+| `check` | lists days without a log file, and empty files | `--pattern`, `--exclude`; exit 1 if any |
+| `pending` | lists inputs whose partial is missing, unreadable, or for a different size/mtime of the input | `--pattern`, `--exclude`; `--outdated` also lists partials from older rules, formats or `--config`; `--force` lists everything |
 | `map` | counts one or more inputs into partials | `-` reads stdin (with `--source` for the original file); `--stdout` prints the partial; `--dry-run` prints each input and the partial it would write |
 | `reduce` | sums partials per `day` (default), `hour`, `month` or `year` into CSV | `--format wide` (default) or `long`; `--log`, `--scope`, `--metrics` filter; `--allow-incomplete` |
 | `publish` | upserts CSV rows from stdin (either shape) into the spreadsheet | `--dry-run` prints the changes |
@@ -51,7 +51,9 @@ is missing or an input fails, after doing the rest.
 
 `--pattern` is a shell-style pattern on file names (`*`, `?`, `[0-9]`), not a regular expression:
 `'logfile.2026-*'` selects every file of 2026, `'logfile.2026-0[1-6]-*'` the first half of it. Quote it so the
-shell doesn't expand it. The date of each file comes from the first `YYYY-MM-DD` in its name, so files named
+shell doesn't expand it. `--exclude PATTERN` (repeatable) leaves matching files out, e.g. a per-server file
+next to the merged archive of the same day: `--exclude 'logfile.2026-02-04.p*'`. `check` and `run` warn about
+days with several files. The date of each file comes from the first `YYYY-MM-DD` in its name, so files named
 `memorial_logfile.…`, `sobre_logfile.…` or `logfile.….<server>` work as they are.
 
 `-v` logs progress to stderr. Exit codes: 0 success, 1 problems found (missing days, failed inputs), 2 usage or
@@ -224,7 +226,8 @@ docker run --rm \
 
 - `/logs` is read-only; the tool never writes next to the logs.
 - `/partials` gets one JSON file per input (`/partials/<YYYY>/<input name>.json`) and nothing else. The CSV
-  goes to stdout (or `--output /partials/…`).
+  goes to stdout (or `--output /partials/…`). It must be writable: `map` and `run` stop before reading any log
+  if it isn't. Only `--dry-run`, `reduce` and `publish` work with it mounted read-only.
 - The user needs read access to the logs and write access to the partials folder.
 - `--cpus` (or `--cpuset-cpus`) sets how many CPUs `map` uses.
 - The configs are in the image (`/etc/arquivo-log-metrics/`); mount a file over one to change it.
