@@ -92,6 +92,8 @@ def line(fmt: str, rnd: random.Random, dt: datetime) -> str:
         return f"{head} {tail}"
     if fmt == "apache:vhost":
         return f"{head} memorial.example.pt {tail} {dur}"
+    if fmt == "apache:reqtime":
+        return f"{head} {tail} {dur}"
     return f"{head} {tail} {dur} {rnd.choice(BLOCKS)}"
 
 
