@@ -7,6 +7,7 @@ result doesn't depend on how lines were split into blocks or which worker got wh
 """
 
 import logging
+import mmap
 import multiprocessing as mp
 import os
 import queue
@@ -16,6 +17,7 @@ import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from multiprocessing import reduction
 from pathlib import Path
 
 from . import __version__
@@ -31,6 +33,7 @@ from .rules import RULES_VERSION, Classifier, expand, merge_acc
 log = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.0
+SLOT_MARGIN = 1 << 20
 DETECT_BYTES = 1 << 16
 
 
@@ -104,11 +107,48 @@ class Worker:
         return self.result
 
 
-def _worker_main(config_text: str, config_source: str, tasks, results) -> None:
+class _Slots:
+    """Shared memory for passing blocks to the workers, cut into fixed-size slots.
+
+    Pickling 32 MiB blocks through a pipe caps the reader at a few hundred MB/s; with shared memory only
+    ``(slot, length)`` goes through the queue. The memory is an anonymous memfd, so it is not limited by the
+    size of /dev/shm (64 MiB by default in Docker); spawned workers get its file descriptor.
+    """
+
+    def __init__(self, count: int, size: int, fd: int | None = None):
+        self.count, self.size = count, size
+        self.fd = fd if fd is not None else os.memfd_create("arquivo-log-metrics")
+        if fd is None:
+            os.ftruncate(self.fd, count * size)
+        self.mem = mmap.mmap(self.fd, count * size)
+
+    def __reduce__(self):
+        return _attach_slots, (reduction.DupFd(self.fd), self.count, self.size)
+
+    def write(self, slot: int, block: bytes) -> None:
+        self.mem[slot * self.size : slot * self.size + len(block)] = block
+
+    def read(self, slot: int, length: int) -> bytes:
+        return self.mem[slot * self.size : slot * self.size + length]
+
+    def close(self) -> None:
+        self.mem.close()
+        os.close(self.fd)
+
+
+def _attach_slots(fd, count: int, size: int) -> _Slots:
+    return _Slots(count, size, fd.detach())
+
+
+def _worker_main(config_text: str, config_source: str, slots: _Slots | None, tasks, free, results) -> None:
     try:
         worker = Worker(parse_config(config_text, config_source))
         while (task := tasks.get()) is not None:
-            worker.process(*task)
+            member, parser_name, slot, data = task
+            if slot is not None:
+                data = slots.read(slot, data)
+                free.put(slot)
+            worker.process(member, parser_name, data)
         results.put(("ok", worker.finish()))
     except BaseException:  # reported to the parent, which fails the input
         results.put(("error", traceback.format_exc()))
@@ -116,13 +156,25 @@ def _worker_main(config_text: str, config_source: str, tasks, results) -> None:
 
 
 class _Pool:
-    def __init__(self, config: Config, workers: int):
+    def __init__(self, config: Config, workers: int, block_size: int):
         ctx = mp.get_context("spawn")
-        self.tasks = ctx.Queue(maxsize=workers * 2)
+        self.tasks = ctx.Queue()
+        self.free = ctx.Queue()
         self.results = ctx.Queue()
+        # One slot per worker plus two, so each worker has its next block waiting. Larger blocks (a block
+        # can grow by one long line) go through the queue.
+        self.slots = None
+        if hasattr(os, "memfd_create"):
+            self.slots = _Slots(workers + 2, block_size + SLOT_MARGIN)
+            for i in range(self.slots.count):
+                self.free.put(i)
+        else:  # pragma: no cover - not Linux
+            self.tasks = ctx.Queue(maxsize=workers * 2)
         self.procs = [
             ctx.Process(
-                target=_worker_main, args=(config.text, config.log, self.tasks, self.results), daemon=True
+                target=_worker_main,
+                args=(config.text, config.log, self.slots, self.tasks, self.free, self.results),
+                daemon=True,
             )
             for _ in range(workers)
         ]
@@ -142,26 +194,28 @@ class _Pool:
             pass
         raise MapError(f"worker process exited with code {dead[0]}")
 
-    def put(self, task) -> None:
+    def _wait(self, get_or_put, *args):
         self._check_alive()
         while True:
             try:
-                self.tasks.put(task, timeout=POLL_SECONDS)
-                return
-            except queue.Full:
+                return get_or_put(*args, timeout=POLL_SECONDS)
+            except (queue.Empty, queue.Full):
                 self._check_alive()
+
+    def submit(self, member: int, parser_name: str, block: bytes) -> None:
+        if self.slots is not None and len(block) <= self.slots.size:
+            slot = self._wait(self.free.get)
+            self.slots.write(slot, block)
+            self._wait(self.tasks.put, (member, parser_name, slot, len(block)))
+        else:
+            self._wait(self.tasks.put, (member, parser_name, None, block))
 
     def finish(self) -> WorkerResult:
         for _ in self.procs:
-            self.put(None)
+            self._wait(self.tasks.put, None)
         total = WorkerResult()
         for _ in self.procs:
-            while True:
-                try:
-                    status, value = self.results.get(timeout=POLL_SECONDS)
-                    break
-                except queue.Empty:
-                    self._check_alive()
+            status, value = self._wait(self.results.get)
             if status != "ok":
                 raise MapError(f"worker failed:\n{value}")
             total.merge(value)
@@ -175,9 +229,11 @@ class _Pool:
                 p.terminate()
         for p in self.procs:
             p.join()
-        self.tasks.close()
-        self.results.close()
-        self.tasks.cancel_join_thread()
+        for q in (self.tasks, self.free, self.results):
+            q.close()
+            q.cancel_join_thread()
+        if self.slots is not None:
+            self.slots.close()
 
 
 @dataclass
@@ -220,7 +276,7 @@ def map_input(
     started = time.monotonic()
     members: list[dict] = []
     total = WorkerResult()
-    pool = _Pool(config, workers) if workers > 0 else None
+    pool = _Pool(config, workers, block_size) if workers > 0 else None
     inline = Worker(config) if pool is None else None
     try:
         with open_members(path, info.name) as stream:
@@ -240,7 +296,7 @@ def map_input(
                         total.rejected["unknown_format"] += n
                         total.member_lines[idx] += n
                     elif pool is not None:
-                        pool.put((idx, entry["parser"], block))
+                        pool.submit(idx, entry["parser"], block)
                     else:
                         inline.process(idx, entry["parser"], block)
         total.merge(pool.finish() if pool is not None else inline.finish())

@@ -30,6 +30,59 @@ def test_plain_gzip_and_tar_inputs(tmp_path):
     assert members_of(tmp_path / "g.tar.gz") == [("logfile.p1.gz", b"a\n")]
 
 
+def build_tar(path, fmt, entries):
+    with tarfile.open(path, "w", format=fmt) as tar:
+        for name, data, kind in entries:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            if kind == tarfile.SYMTYPE:
+                info.linkname = "target"
+            info.size = len(data) if kind == tarfile.REGTYPE else 0
+            tar.addfile(info, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
+    return path
+
+
+@pytest.mark.parametrize("fmt", [tarfile.USTAR_FORMAT, tarfile.GNU_FORMAT, tarfile.PAX_FORMAT])
+def test_tar_formats_long_names_and_other_members(tmp_path, fmt):
+    long = "data/logs/" + "x" * 150 + "/logfile.2026-12-03" if fmt != tarfile.USTAR_FORMAT else "a/logfile"
+    entries = [
+        ("dir", b"", tarfile.DIRTYPE),
+        (long, b"a\nb\n" * 300, tarfile.REGTYPE),
+        ("link", b"", tarfile.SYMTYPE),
+        ("logfile.p2", b"c\n", tarfile.REGTYPE),
+        ("empty", b"", tarfile.REGTYPE),
+    ]
+    path = build_tar(tmp_path / "t.tar", fmt, entries)
+    assert members_of(path) == [(long, b"a\nb\n" * 300), ("logfile.p2", b"c\n"), ("empty", b"")]
+
+
+def test_pax_size_overrides_the_header(tmp_path):
+    # Members over 8 GiB keep their size in a pax record, with 0 in the ustar field.
+    info = tarfile.TarInfo("big")
+    info.pax_headers = {"size": "6"}
+    raw = info.tobuf(tarfile.PAX_FORMAT) + b"x\ny\nz\n".ljust(512, b"\0") + bytes(1024)
+    (tmp_path / "t.tar").write_bytes(raw)
+    assert members_of(tmp_path / "t.tar") == [("big", b"x\ny\nz\n")]
+
+
+def test_unread_member_data_is_skipped(tmp_path):
+    path = build_tar(
+        tmp_path / "t.tar",
+        tarfile.GNU_FORMAT,
+        [("a", b"1" * 2000, tarfile.REGTYPE), ("b", b"2\n", tarfile.REGTYPE)],
+    )
+    with open_members(str(path)) as it:
+        names = [name for name, _ in it]  # never read the data
+    assert names == ["a", "b"]
+
+
+def test_truncated_tar_fails(tmp_path):
+    path = build_tar(tmp_path / "t.tar", tarfile.GNU_FORMAT, [("a", b"1" * 5000, tarfile.REGTYPE)])
+    path.write_bytes(path.read_bytes()[:3000])
+    with pytest.raises(tarfile.ReadError, match="truncated"):
+        members_of(path)
+
+
 def test_empty_and_tiny_inputs(tmp_path):
     (tmp_path / "empty").write_bytes(b"")
     (tmp_path / "one").write_bytes(b"x")
