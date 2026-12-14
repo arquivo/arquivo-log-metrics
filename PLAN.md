@@ -125,11 +125,11 @@ metrics. `scope` is `site` or a service name.
 | `bytes_sent` | sum of bytes sent, all requests | ✅ "Volume de dados servidos" |
 | `pages` | best-effort page views (§4.1.1); optional | "N.º de pageviews" if reliable |
 | `requests_internal`, `requests_monitoring` | requests from the internal-network / monitoring lists | |
-| `requests_blocked_ip`, `_useragent`, `_signature` | `block_reason` values | |
+| `requests_blocked_ip`, `_useragent`, `_signature`, `_other` | `block_reason` values (`_other`: any other value) | |
 | `requests_declared_robot` | User-Agent declares itself a robot (pinned list). Only counts self-declared robots: much robot traffic doesn't declare itself (e.g. from big cloud providers), so this is **not** a measure of robot traffic | |
 | `requests_ipv6` | client is IPv6 | |
 | `method_get`, `method_head`, `method_post`, `method_other` | per HTTP method | |
-| `status_1xx` … `status_5xx` | per status class | |
+| `status_1xx` … `status_5xx`, `status_other` | per status class (`status_other`: outside 100–599) | |
 | `status_403`, `status_404`, `status_429`, `status_503` | statuses worth watching on their own | |
 | `duration_us_sum` | sum of `duration_us`; mean = `duration_us_sum / duration_count` | |
 | `duration_count` | requests with a duration (the denominator; older formats have none) | |
@@ -165,7 +165,8 @@ Hourly breakdown (site and services): `requests`, `bytes_sent`, `status_5xx`, `d
 of those give the daily profile and the busiest hour of a day or month. The peak is computed when reporting.
 
 Per input (data quality, in the partial's `quality` block): `lines_read`, `lines_parsed`, `lines_rejected` by reason,
-`members`, first and last timestamp.
+`members`, first and last timestamp. A request whose request line is `-` or malformed (e.g. a 408 on an idle
+connection) is not rejected: it is a request, counted with method `other` and no path.
 
 ### 4.2 Services
 
@@ -258,7 +259,7 @@ One per input: `<partials>/<YYYY>/<input-name>.json`. Example (shortened):
   "input": {"name": "logfile.2026-12-03.tar.gz", "size": 20401234567, "mtime": "2026-12-10T16:14:00Z",
             "members": [{"name": "logfile.2026-12-03", "parser": "apache:combinedreqtime"}]},
   "measured": ["requests", "requests_filtered", "bytes_sent", "pages", "duration_us_sum", "duration_count", "…"],
-  "quality": {"lines_read": 812345678, "lines_parsed": 812340001, "lines_rejected": {"bad_request_line": 5677},
+  "quality": {"lines_read": 812345678, "lines_parsed": 812340001, "lines_rejected": {"bad_format": 5677},
               "first_ts": "2026-12-03T00:00:00Z", "last_ts": "2026-12-03T23:59:59Z"},
   "days": {
     "2026-12-03": {
@@ -338,8 +339,10 @@ worker: parse + classify each line ─▶ counters ─▶ reader adds them up �
 
 ### 6.1 Day boundaries
 Lines are bucketed by their own timestamp converted to `Europe/Lisbon` (configurable), not by file name. A file can add
-to two days, and the sums still come out right. In summer the last local hour of day *D* is in file *D+1*, so `reduce`
-treats day *D* as complete only when files *D* and *D+1* are both mapped.
+to two days, and the sums still come out right. In summer (UTC+1) the first local hour of day *D* is in file *D-1*, and
+a request is written when it ends, so a file can also hold a few lines from the previous UTC day. `reduce` therefore
+treats day *D* as complete only when every UTC file overlapping it, plus the next one, is mapped: *D* and *D+1* in
+winter, *D-1*, *D* and *D+1* in summer. The files are computed from the time zone, so DST days and other zones work.
 
 ### 6.2 Filtering
 `requests_filtered` excludes:
