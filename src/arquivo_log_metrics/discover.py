@@ -3,7 +3,7 @@
 import fnmatch
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -40,12 +40,16 @@ class LogFile:
 
 
 def list_logs(
-    logs_dir: str | Path, since: date | None = None, until: date | None = None, pattern: str | None = None
+    logs_dir: str | Path,
+    since: date | None = None,
+    until: date | None = None,
+    pattern: str | None = None,
+    exclude: Iterable[str] = (),
 ) -> list[LogFile]:
     """Dated files in `logs_dir` (not recursive), by date then name.
 
-    `pattern` is a shell-style pattern on the file name (``logfile.2026-*``). Hidden and temporary files are
-    skipped.
+    `pattern` and `exclude` are shell-style patterns on the file name (``logfile.2026-*``): only files that
+    match `pattern` and none of `exclude` are listed. Hidden and temporary files are skipped.
     """
     root = Path(logs_dir)
     if not root.is_dir():
@@ -55,6 +59,8 @@ def list_logs(
         if path.name.startswith(".") or path.name.endswith(IGNORED_SUFFIXES):
             continue
         if pattern and not fnmatch.fnmatchcase(path.name, pattern):
+            continue
+        if any(fnmatch.fnmatchcase(path.name, x) for x in exclude):
             continue
         d = file_date(path.name)
         if d is None or (since and d < since.isoformat()) or (until and d > until.isoformat()):
@@ -76,16 +82,20 @@ def days(start: date, end: date) -> Iterator[date]:
 
 
 def check(
-    logs_dir: str | Path, start: date, end: date, pattern: str | None = None
+    logs_dir: str | Path, start: date, end: date, pattern: str | None = None, exclude: Iterable[str] = ()
 ) -> tuple[list[str], list[LogFile]]:
     """Days between `start` and `end` (inclusive) without a file, and empty files."""
-    files = list_logs(logs_dir, start, end, pattern)
+    files = list_logs(logs_dir, start, end, pattern, exclude)
     present: dict[str, list[str]] = {}
     for f in files:
         present.setdefault(f.date, []).append(f.path.name)
     for d, names in present.items():
         if len(names) > 1:
-            log.warning("%s: several files, all are mapped and counted: %s", d, ", ".join(names))
+            log.warning(
+                "%s: several files, all are mapped and counted: %s (use --exclude to leave some out)",
+                d,
+                ", ".join(names),
+            )
     missing = [d.isoformat() for d in days(start, end) if d.isoformat() not in present]
     return missing, [f for f in files if f.size == 0]
 
@@ -117,13 +127,14 @@ def pending(
     force: bool = False,
     config_sha256: str | None = None,
     pattern: str | None = None,
+    exclude: Iterable[str] = (),
 ) -> list[Pending]:
     """Inputs whose partial is missing, unreadable or for a different version of the input.
 
     With `outdated`, also inputs whose partial predates the current rules, format or config (`config_sha256`).
     """
     out = []
-    for f in list_logs(logs_dir, since, until, pattern):
+    for f in list_logs(logs_dir, since, until, pattern, exclude):
         if force:
             out.append(Pending(f, "forced"))
             continue

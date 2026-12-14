@@ -42,6 +42,21 @@ def write_partial(path: Path, data: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def check_writable(partials_dir: str | Path) -> None:
+    """Fail early when partials can't be written to `partials_dir` (e.g. a read-only mount), instead of after
+    mapping a whole input."""
+    root = Path(partials_dir)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        probe = root / f".write-check.{os.getpid()}.tmp"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as e:
+        raise PartialError(
+            f"partials directory {root} is not writable ({e.strerror}); mount it read-write"
+        ) from None
+
+
 def read_partial(path: str | Path) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
