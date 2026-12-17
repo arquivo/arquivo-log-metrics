@@ -204,6 +204,52 @@ def test_run_publishes_daily_rows(logs, tmp_path, capsys, config_path, sheet):
     assert "Arquivo.pt API (TextSearch)" in sheet.data  # service tabs are titled from the config
 
 
+def test_run_publishes_every_scope_to_a_single_tab(logs, tmp_path, config_path, sheet):
+    args = ["run", "--config", config_path, "--logs", logs, "--partials", tmp_path / "p"]
+    args += ["--since", "2026-11-29", "--until", "2026-11-30", "--workers", "0", "--metrics", "requests"]
+    args += ["--publish", "--credentials", "sa.json", "--spreadsheet", "id", "--layout", "single"]
+    assert run(*args, "--tab", "All") == 0
+    assert list(sheet.data) == ["All"]
+    tab = sheet.data["All"]
+    assert tab[0] == ["Date", "Log", "Scope", "Requests", "Coverage"]
+    assert tab[1][:3] == ["2026-11-29", "arquivo.pt", "Site"]
+    assert ["2026-11-29", "arquivo.pt", "Arquivo.pt API (TextSearch)"] in [r[:3] for r in tab]
+    assert [r[0] for r in tab[1:]] == sorted(r[0] for r in tab[1:])
+    # The default tab name.
+    assert run(*args) == 0
+    assert list(sheet.data) == ["All", "Metrics"]
+
+
+def test_publish_single_layout_from_stdin(monkeypatch, sheet, config_path):
+    data = "log,period,scope,days_complete,days_in_period,requests\narquivo.pt,2026-11-30,cdx,1,1,7\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(data))
+    argv = ["publish", "--credentials", "c", "--spreadsheet", "s", "--config", config_path]
+    assert run(*argv, "--layout", "single", "--tab", "X") == 0
+    assert sheet.data == {
+        "X": [
+            ["Date", "Log", "Scope", "Requests", "Coverage"],
+            ["2026-11-30", "arquivo.pt", "CDX Server API", 7],
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "extra", [["--tab", "X"], ["--layout", "tabs", "--tab", "X"], ["--layout", "single", "--tab", " "]]
+)
+def test_tab_needs_a_name_and_the_single_layout(monkeypatch, sheet, caplog, extra):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert run("publish", "--credentials", "c", "--spreadsheet", "s", *extra) == 2
+    assert "--tab needs a name and --layout single" in caplog.text
+    assert sheet.data == {}
+
+
+def test_layout_must_be_known(capsys):
+    with pytest.raises(SystemExit) as e:
+        run("publish", "--credentials", "c", "--spreadsheet", "s", "--layout", "pivot")
+    assert e.value.code == 2
+    assert "invalid choice: 'pivot'" in capsys.readouterr().err
+
+
 def test_run_publish_dry_run_maps_but_writes_no_cells(logs, tmp_path, capsys, config_path, sheet):
     assert (
         run(

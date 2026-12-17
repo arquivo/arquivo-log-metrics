@@ -41,7 +41,7 @@ arquivo-log-metrics run --config arquivo.pt.toml --logs $L --partials $P --patte
 | `pending` | lists inputs whose partial is missing, unreadable, or for a different size/mtime of the input | `--pattern`, `--exclude`; `--outdated` also lists partials from older rules, formats or `--config`; `--force` lists everything |
 | `map` | counts one or more inputs into partials | `-` reads stdin (with `--source` for the original file); `--stdout` prints the partial; `--dry-run` prints each input and the partial it would write |
 | `reduce` | sums partials per `day` (default), `hour`, `month` or `year` into CSV | `--format wide` (default) or `long`; `--log`, `--scope`, `--metrics` filter; `--allow-incomplete` |
-| `publish` | upserts CSV rows from stdin (either shape) into the spreadsheet | `--dry-run` prints the changes |
+| `publish` | upserts CSV rows from stdin (either shape) into the spreadsheet | `--dry-run` prints the changes; `--layout single` writes one tab |
 | `run` | `check` + `pending` + `map` + `reduce` (+ `publish`) | see below |
 
 `run` covers `--since`..`--until`. Without them, it covers the dates of the files matching `--pattern`, or else
@@ -161,14 +161,32 @@ Every metric is written by default; `--metrics requests,requests_filtered,bytes_
 *incomplete*, never zero. With `--allow-incomplete`, incomplete periods get the sum of what was measured.
 
 `publish` writes to a spreadsheet the team creates and shares with the service account. It adds missing tabs,
-header columns and rows, and never creates or shares spreadsheets:
+header columns and rows, and never creates or shares spreadsheets. `--layout` chooses between two layouts:
 
-- one tab per log for its site-wide numbers, one tab per service (named by the service `title` in the configs
-  passed with `--config`);
-- one row per day, upserted by its `Date` (`Month` or `Year` with `--by month` or `--by year`); one column
-  per metric, then `Coverage`, which says when a day is incomplete.
+- `tabs` (default): one tab per log for its site-wide numbers, one tab per service (named by the service
+  `title` in the configs passed with `--config`). One row per day, upserted by its `Date` (`Month` or `Year`
+  with `--by month` or `--by year`).
+- `single`: every log and scope in one tab (`--tab`, default `Metrics`), one row per day, log and scope,
+  upserted by `Date`, `Log` and `Scope` together. `Log` is the log name and `Scope` is `Site` for the
+  site-wide numbers, else the service `title` from `--config`. Each `publish` only touches the rows of the
+  logs it is given, so one call per log fills the same tab; each call's new rows come after the rows already
+  there.
 
-Only those cells are written: formulas in other columns stay. New days are added at the end of the tab.
+```
+Date        Log                  Scope            Requests  …  Coverage
+2026-12-15  arquivo.pt           Site             …
+2026-12-15  arquivo.pt           Replay (framed)  …
+2026-12-15  memorial.arquivo.pt  Site             …
+```
+
+Both have one column per metric, then `Coverage`, which says when a day is incomplete; a metric a scope
+doesn't have stays empty. In the single tab, filter views and pivot tables on `Log` and `Scope` give the
+per-log and per-service views. `Site` already includes every service, so never add `Site` and service rows
+together.
+
+Only those cells are written: formulas in other columns stay. New rows are added at the end of the tab, in
+order of date (then log and scope in the single tab); rows are found by their key, so the tab can be sorted or
+filtered by hand.
 A spreadsheet holds at most 10 million cells, and `publish` refuses to go over it. Every metric for every
 scope of `arquivo.pt` takes about 470 cells a day, about 1.7 million for 10 years; a few metrics keep a long
 history small and quick to open. For example, two scheduled runs with two spreadsheets:

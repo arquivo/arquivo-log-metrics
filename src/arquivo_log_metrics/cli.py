@@ -194,7 +194,7 @@ def _publish(rows, args) -> int:
     client = gsheets.GspreadClient(args.credentials, args.spreadsheet)
     configs = args.config if isinstance(args.config, list) else [args.config] if args.config else []
     titles = _titles(configs)
-    new_tabs, changes = gsheets.plan(client, rows, titles)
+    new_tabs, changes = gsheets.plan(client, rows, titles, args.layout, args.tab or gsheets.SINGLE_TAB)
     for tab in new_tabs:
         print(f"+ tab {tab}")
     per_tab: dict[str, list] = {}
@@ -405,6 +405,15 @@ def build_parser() -> argparse.ArgumentParser:
     def publish_args(sp, required: bool):
         sp.add_argument("--credentials", required=required, help="service-account JSON key file")
         sp.add_argument("--spreadsheet", required=required, help="spreadsheet id")
+        sp.add_argument(
+            "--layout",
+            choices=gsheets.LAYOUTS,
+            default="tabs",
+            help="tabs: a tab per log and per service (default); single: every log and scope in one tab",
+        )
+        sp.add_argument(
+            "--tab", metavar="NAME", help=f"the tab of --layout single (default {gsheets.SINGLE_TAB})"
+        )
         if required:
             sp.add_argument("--dry-run", action="store_true", help="print the changes without writing them")
         else:
@@ -468,6 +477,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     if getattr(args, "workers", None) is not None and args.workers < 0:
         log.error("--workers must be 0 or more")
+        return EXIT_USAGE
+    if getattr(args, "tab", None) is not None and (args.layout != "single" or not args.tab.strip()):
+        log.error("--tab needs a name and --layout single")
         return EXIT_USAGE
     try:
         return args.func(args)
