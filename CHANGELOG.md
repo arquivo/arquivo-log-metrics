@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.4.0 (2026-12-18)
+
+### Features
+
+- **publish**: Write every log and scope to a single tab with --layout single
+  ([`51f884d`](https://github.com/arquivo/arquivo-log-metrics/commit/51f884d911e70fa4e4c6a591bc257d4740e0e531))
+
+
 ## v1.3.0 (2026-12-14)
 
 ### Features
